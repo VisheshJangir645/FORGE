@@ -1,0 +1,69 @@
+.container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  height: 100vh;
+  width: 100vw;
+  padding: 2rem;
+  overflow: hidden; /* Prevent overall page scroll */
+}
+
+.scrollArea {
+  flex: 1;
+  width: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  min-height: 0; /* Crucial for flex child to scroll */
+}
+
+.iconButton {
+  position: absolute;
+  top: 20px;
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+  padding: 8px;
+  z-index: 10;
+  transition: color 0.2s;
+}
+
+.iconButton:hover {
+  color: #fff;
+}
+
+.leftIcon {
+  left: 20px;
+}
+
+.rightIcon {
+  right: 20px;
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: 1rem;
+  }
+  .iconButton {
+    top: 10px;
+  }
+  .leftIcon {
+    left: 10px;
+  }
+  .rightIcon {
+    right: 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    padding: 0.5rem;
+    padding-top: 3.5rem; /* Space for the top icons */
+  }
+}

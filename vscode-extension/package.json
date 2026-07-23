@@ -1,0 +1,68 @@
+{
+  "name": "code-assistant",
+  "displayName": "Code Assistant",
+  "description": "Companion extension for the Code Assistant background app",
+  "version": "1.0.0",
+  "publisher": "code-assistant-dev",
+  "repository": {
+    "type": "git",
+    "url": ""
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:assistant.generate",
+    "onCommand:assistant.cancel"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Code Assistant",
+      "properties": {
+        "assistant.serverPort": {
+          "type": "number",
+          "default": 4571,
+          "description": "Port number of the Code Assistant desktop background server."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "assistant.generate",
+        "title": "Assistant: Generate Code"
+      },
+      {
+        "command": "assistant.cancel",
+        "title": "Assistant: Cancel Generation"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "assistant.generate",
+        "key": "ctrl+shift+g",
+        "mac": "cmd+shift+g",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "assistant.cancel",
+        "key": "escape",
+        "mac": "escape",
+        "when": "assistant.isGenerating && editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.80.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}
