@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install frontend dependencies
+        working-directory: frontend/app
+        run: bun install --frozen-lockfile
+
+      - name: Install web frontend dependencies
+        working-directory: "web frontend/app"
+        run: bun install --frozen-lockfile
+
+      - name: Install VS Code extension dependencies
+        working-directory: vscode-extension
+        run: npm ci
+
+      - name: Compile VS Code extension
+        working-directory: vscode-extension
+        run: npm run compile
+
+      - name: Typecheck, lint, and build web frontend
+        working-directory: "web frontend/app"
+        run: |
+          bun run typecheck
+          bun run lint
+          bun run build
+
+      - name: Typecheck, lint, and build FORGE frontend & desktop
+        working-directory: frontend/app
+        run: |
+          bun run typecheck
+          bun run lint
+          bun run build
+          bun run build:desktop
+
+      - name: Run unit, integration, extension, bridge & Python tests
+        run: |
+          bun run test
+          python -m unittest discover -s tests/python -v

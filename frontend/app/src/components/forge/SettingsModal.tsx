@@ -24,16 +24,26 @@ export const SettingsModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Runtime and Provider Settings"
+      onClick={onClose}
+    >
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="panel-title">
           <div>
@@ -71,15 +81,28 @@ export const SettingsModal: React.FC<Props> = ({
           </label>
 
           {settings.provider !== "ollama" && (
-            <label className="field">
-              <span>API Key</span>
-              <input
-                type="password"
-                value={settings.apiKey}
-                onChange={(e) => onUpdateSetting("apiKey", e.target.value)}
-                placeholder="Stored locally in browser storage"
-              />
-            </label>
+            <>
+              <label className="field">
+                <span>API Key</span>
+                <input
+                  type="password"
+                  value={settings.apiKey}
+                  onChange={(e) => onUpdateSetting("apiKey", e.target.value)}
+                  placeholder="Stored in session only unless remembered below"
+                />
+              </label>
+              <label
+                className="field"
+                style={{ flexDirection: "row", alignItems: "center", gap: "8px" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.rememberApiKey}
+                  onChange={(e) => onUpdateSetting("rememberApiKey", e.target.checked)}
+                />
+                <span>Remember API key in localStorage across browser restarts</span>
+              </label>
+            </>
           )}
 
           <label className="field">
@@ -143,12 +166,12 @@ export const SettingsModal: React.FC<Props> = ({
           </label>
 
           <label className="field">
-            <span>Local MCP Proxy URL (optional)</span>
+            <span>Local Bridge / MCP Proxy URL (optional)</span>
             <input
               type="url"
               value={settings.mcpProxyUrl}
               onChange={(e) => onUpdateSetting("mcpProxyUrl", e.target.value)}
-              placeholder="e.g. http://127.0.0.1:4572"
+              placeholder="e.g. http://127.0.0.1:4571"
             />
           </label>
 

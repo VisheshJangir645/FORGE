@@ -3,15 +3,37 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CapabilitiesPanel } from "../components/forge/CapabilitiesPanel";
 import { CommandPalette } from "../components/forge/CommandPalette";
 import { ContextInspector } from "../components/forge/ContextInspector";
+import { FileViewerModal } from "../components/forge/FileViewerModal";
 import { ForgeIcon } from "../components/forge/ForgeIcon";
 import { MessageContent } from "../components/forge/MessageContent";
 import { SettingsModal } from "../components/forge/SettingsModal";
+import { computeLineDiff } from "../lib/lineDiff";
 import { useForgeConversations, deriveTitle, makeId } from "../hooks/useForgeConversations";
 import { useForgeSettings } from "../hooks/useForgeSettings";
 import { buildWorkspaceContext, useForgeWorkspace } from "../hooks/useForgeWorkspace";
 import { AGENT_PRESETS, DEFAULT_MCP_SERVERS } from "../lib/agentPresets";
-import { fetchAvailableModels, streamCompletion, type LlmMessage } from "../lib/llmStream";
-import type { ChatMessage, NavSection } from "../types/forge";
+import {
+  fetchAvailableModels,
+  probeOllamaWithFallbacks,
+  streamCompletion,
+  type LlmMessage,
+  type ToolCallRequest,
+} from "../lib/llmStream";
+import {
+  WORKSPACE_FS_TOOLS,
+  addMcpServer,
+  callMcpTool,
+  executeWorkspaceTool,
+  fetchMcpServers,
+  fetchMcpTools,
+  formatToolsPrompt,
+  parseToolCall,
+  reloadMcpServers,
+  toggleMcpServer,
+  type McpServerStatusItem,
+  type McpToolDefinition,
+} from "../lib/mcpClient";
+import type { ChatMessage, NavSection, ToolTraceEntry, WorkspaceFile } from "../types/forge";
 
 export const Route = createFileRoute("/")({ component: ForgeHome });
 
@@ -26,7 +48,7 @@ const NAV_ITEMS: { label: NavSection; icon: string }[] = [
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
 
-function ForgeHome() {
+export function ForgeHome() {
   const { settings, updateSetting, setProvider, hydrated: settingsHydrated } = useForgeSettings();
   const [activeAgent, setActiveAgent] = useState(AGENT_PRESETS[0]);
   const {
@@ -49,18 +71,32 @@ function ForgeHome() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [isNarrowInspector, setIsNarrowInspector] = useState(false);
+  const [isMobileNav, setIsMobileNav] = useState(false);
+  const [pendingApply, setPendingApply] = useState<{ path: string; code: string } | null>(null);
+  const [applyViewMode, setApplyViewMode] = useState<"diff" | "full">("diff");
+  const [viewedFile, setViewedFile] = useState<WorkspaceFile | null>(null);
 
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [healthStatus, setHealthStatus] = useState<"checking" | "online" | "offline">("checking");
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [externalMcpTools, setExternalMcpTools] = useState<McpToolDefinition[]>([]);
+  const [mcpServerItems, setMcpServerItems] = useState<McpServerStatusItem[]>([]);
+  const [mcpProxyConnected, setMcpProxyConnected] = useState(false);
+  const [resolvedOllamaUrl, setResolvedOllamaUrl] = useState<string | null>(null);
+  const [newMcpName, setNewMcpName] = useState("");
+  const [newMcpTarget, setNewMcpTarget] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingTextRef = useRef("");
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
+  const healthSeqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const activeConversation = conversations[activeId];
@@ -77,19 +113,54 @@ function ForgeHome() {
     return Array.from(set);
   }, [availableModels, settings.model]);
 
+  const effectiveSettings = useMemo(() => {
+    if (settings.provider === "ollama" && resolvedOllamaUrl) {
+      return { ...settings, baseUrl: resolvedOllamaUrl };
+    }
+    return settings;
+  }, [settings, resolvedOllamaUrl]);
+
   const refreshModelsAndHealth = useCallback(async () => {
+    const seq = ++healthSeqRef.current;
     setHealthStatus("checking");
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 4000);
+    const timeout = window.setTimeout(() => controller.abort(), 4500);
     try {
-      const models = await fetchAvailableModels(settings, controller.signal);
+      let models: string[];
+      if (settings.provider === "ollama") {
+        const probe = await probeOllamaWithFallbacks(
+          settings.baseUrl,
+          settings.mcpProxyUrl,
+          controller.signal,
+        );
+        if (seq !== healthSeqRef.current) return;
+        models = probe.models;
+        setResolvedOllamaUrl(probe.resolvedBaseUrl);
+        if (probe.viaBridge) {
+          setStatusNotice(`Ollama connected via local bridge (${probe.resolvedBaseUrl})`);
+        } else {
+          setStatusNotice(null);
+        }
+      } else {
+        const fetched = await fetchAvailableModels(settings, controller.signal);
+        if (seq !== healthSeqRef.current) return;
+        setResolvedOllamaUrl(null);
+        setStatusNotice(null);
+        models = fetched;
+      }
       setAvailableModels(models);
-      if (models.length > 0 && !models.includes(settings.model)) {
+      if (models.length > 0 && !settings.model.trim()) {
         updateSetting("model", models[0]);
       }
       setHealthStatus("online");
-    } catch {
+    } catch (err: unknown) {
+      if (seq !== healthSeqRef.current) return;
+      setResolvedOllamaUrl(null);
       setHealthStatus("offline");
+      if (settings.provider === "ollama") {
+        const msg = err instanceof Error ? err.message : "Ollama not detected.";
+        setStatusNotice(`Ollama offline: ${msg}`);
+      }
     } finally {
       window.clearTimeout(timeout);
     }
@@ -100,6 +171,59 @@ function ForgeHome() {
     void refreshModelsAndHealth();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsHydrated, settings.provider, settings.baseUrl]);
+
+  const activeBridgeUrl = useMemo(
+    () => settings.mcpProxyUrl.trim().replace(/\/$/, "") || "http://127.0.0.1:4571",
+    [settings.mcpProxyUrl],
+  );
+
+  const refreshMcpState = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const [tools, servers] = await Promise.all([
+          fetchMcpTools(activeBridgeUrl, signal),
+          fetchMcpServers(activeBridgeUrl, signal),
+        ]);
+        setExternalMcpTools(tools);
+        setMcpServerItems(servers);
+        setMcpProxyConnected(true);
+      } catch {
+        setExternalMcpTools([]);
+        setMcpServerItems([]);
+        setMcpProxyConnected(false);
+      }
+    },
+    [activeBridgeUrl],
+  );
+
+  useEffect(() => {
+    if (!settingsHydrated) return;
+    const controller = new AbortController();
+    void refreshMcpState(controller.signal);
+    return () => controller.abort();
+  }, [settingsHydrated, refreshMcpState]);
+
+  useEffect(() => {
+    const mqInspector = window.matchMedia("(max-width: 860px)");
+    const mqNav = window.matchMedia("(max-width: 700px)");
+    const sync = () => {
+      setIsNarrowInspector(mqInspector.matches);
+      setIsMobileNav(mqNav.matches);
+      if (!mqInspector.matches) setMobileInspectorOpen(false);
+      if (!mqNav.matches) setMobileNavOpen(false);
+    };
+    sync();
+    mqInspector.addEventListener("change", sync);
+    mqNav.addEventListener("change", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      mqInspector.removeEventListener("change", sync);
+      mqNav.removeEventListener("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const inspectorVisible = isNarrowInspector ? mobileInspectorOpen : contextOpen;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
@@ -162,6 +286,15 @@ function ForgeHome() {
         systemParts.push(`Workspace Context:\n${workspaceContext}`);
       }
 
+      const availableTools: McpToolDefinition[] = [
+        ...(workspace.files.length > 0 ? WORKSPACE_FS_TOOLS : []),
+        ...(mcpProxyConnected ? externalMcpTools : []),
+      ];
+      const toolsPrompt = formatToolsPrompt(availableTools);
+      if (toolsPrompt) {
+        systemParts.push(toolsPrompt);
+      }
+
       const payload: LlmMessage[] = [];
       if (systemParts.length > 0) {
         payload.push({ role: "system", content: systemParts.join("\n\n") });
@@ -172,8 +305,6 @@ function ForgeHome() {
         }
       }
 
-      let fullResponse = "";
-
       const flushUi = () => {
         rafRef.current = null;
         if (targetConvId === activeIdRef.current) {
@@ -181,85 +312,191 @@ function ForgeHome() {
         }
       };
 
-      await streamCompletion(
-        payload,
-        settings,
-        {
-          onChunk: (chunk) => {
-            fullResponse += chunk;
-            pendingTextRef.current = fullResponse;
-            if (targetConvId === activeIdRef.current && rafRef.current === null) {
-              rafRef.current = requestAnimationFrame(flushUi);
-            }
+      const toolTraces: ToolTraceEntry[] = [];
+
+      const runRound = async (roundPayload: LlmMessage[], round: number): Promise<void> => {
+        let fullResponse = "";
+        let nativeToolCalls: ToolCallRequest[] = [];
+        const outcome: { status: "complete" | "error" | "abort"; error: Error | null } = {
+          status: "complete",
+          error: null,
+        };
+
+        await streamCompletion(
+          roundPayload,
+          effectiveSettings,
+          {
+            onChunk: (chunk) => {
+              fullResponse += chunk;
+              // Suppress raw <tool_call> XML from flashing in the chat stream
+              const display = fullResponse
+                .replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/gi, "")
+                .trim();
+              pendingTextRef.current = display;
+              if (targetConvId === activeIdRef.current && rafRef.current === null) {
+                rafRef.current = requestAnimationFrame(flushUi);
+              }
+            },
+            onToolCalls: (calls) => {
+              nativeToolCalls = calls;
+            },
+            onComplete: () => {
+              outcome.status = "complete";
+            },
+            onError: (err) => {
+              outcome.status = "error";
+              outcome.error = err;
+            },
+            onAbort: () => {
+              outcome.status = "abort";
+            },
           },
-          onComplete: () => {
-            if (rafRef.current !== null) {
-              cancelAnimationFrame(rafRef.current);
-              rafRef.current = null;
-            }
-            const assistantMsg: ChatMessage = {
-              id: makeId(),
-              role: "assistant",
-              text: fullResponse || "(empty response)",
-              timestamp: Date.now(),
-              durationMs: Date.now() - startedAt,
-              model: settings.model,
-              agent: activeAgent.name,
-            };
-            updateMessages(targetConvId, [...baseMessages, assistantMsg]);
+          controller.signal,
+          availableTools,
+        );
+
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+
+        if (outcome.status === "error") {
+          const errMsg: ChatMessage = {
+            id: makeId(),
+            role: "assistant",
+            text: `**Request failed:** ${outcome.error?.message || "Unknown error"}`,
+            timestamp: Date.now(),
+            model: settings.model,
+            error: true,
+          };
+          updateMessages(targetConvId, [...baseMessages, errMsg]);
+          if (targetConvId === activeIdRef.current) {
+            setStatusNotice(null);
+            setStreamingText("");
+            setStreaming(false);
+          }
+          return;
+        }
+
+        if (outcome.status === "abort") {
+          const abortedMsg: ChatMessage = {
+            id: makeId(),
+            role: "assistant",
+            text: `${fullResponse}\n\n*[Stopped]*`.trim(),
+            timestamp: Date.now(),
+            model: settings.model,
+            agent: activeAgent.name,
+            toolCalls: toolTraces.length > 0 ? toolTraces : undefined,
+          };
+          updateMessages(targetConvId, [...baseMessages, abortedMsg]);
+          if (targetConvId === activeIdRef.current) {
+            setStatusNotice(null);
+            setStreamingText("");
+            setStreaming(false);
+          }
+          return;
+        }
+
+        const fallbackCall = nativeToolCalls.length === 0 ? parseToolCall(fullResponse) : null;
+        const requestedCalls: ToolCallRequest[] =
+          nativeToolCalls.length > 0
+            ? nativeToolCalls
+            : fallbackCall
+              ? [{ id: makeId(), name: fallbackCall.name, arguments: fallbackCall.arguments }]
+              : [];
+
+        const validCalls =
+          round < 5
+            ? requestedCalls.filter((c) => availableTools.some((t) => t.name === c.name))
+            : [];
+
+        if (validCalls.length > 0) {
+          const toolMessages: LlmMessage[] = [];
+          for (const call of validCalls) {
             if (targetConvId === activeIdRef.current) {
-              setStreamingText("");
-              setStreaming(false);
+              setStatusNotice(`Running tool ${call.name}...`);
             }
-          },
-          onError: (err) => {
-            if (rafRef.current !== null) {
-              cancelAnimationFrame(rafRef.current);
-              rafRef.current = null;
+            let toolResult = "";
+            let toolStatus: "ok" | "error" = "ok";
+            try {
+              if (WORKSPACE_FS_TOOLS.some((t) => t.name === call.name)) {
+                toolResult = executeWorkspaceTool(call.name, call.arguments, workspace.files);
+              } else {
+                toolResult = await callMcpTool(
+                  activeBridgeUrl,
+                  call.name,
+                  call.arguments,
+                  controller.signal,
+                );
+              }
+            } catch (err: unknown) {
+              toolStatus = "error";
+              toolResult = `Tool error: ${err instanceof Error ? err.message : String(err)}`;
             }
-            const errMsg: ChatMessage = {
-              id: makeId(),
-              role: "assistant",
-              text: `**Request failed:** ${err.message}`,
-              timestamp: Date.now(),
-              model: settings.model,
-              error: true,
-            };
-            updateMessages(targetConvId, [...baseMessages, errMsg]);
-            if (targetConvId === activeIdRef.current) {
-              setStreamingText("");
-              setStreaming(false);
-            }
-          },
-          onAbort: () => {
-            if (rafRef.current !== null) {
-              cancelAnimationFrame(rafRef.current);
-              rafRef.current = null;
-            }
-            const abortedMsg: ChatMessage = {
-              id: makeId(),
-              role: "assistant",
-              text: `${fullResponse}\n\n*[Stopped]*`.trim(),
-              timestamp: Date.now(),
-              model: settings.model,
-              agent: activeAgent.name,
-            };
-            updateMessages(targetConvId, [...baseMessages, abortedMsg]);
-            if (targetConvId === activeIdRef.current) {
-              setStreamingText("");
-              setStreaming(false);
-            }
-          },
-        },
-        controller.signal,
-      );
+            toolTraces.push({
+              name: call.name,
+              args: call.arguments,
+              status: toolStatus,
+              summary: toolResult.length > 160 ? `${toolResult.slice(0, 160)}...` : toolResult,
+            });
+            toolMessages.push({
+              role: "tool",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: toolResult,
+            });
+          }
+
+          pendingTextRef.current = "";
+          if (targetConvId === activeIdRef.current) {
+            setStreamingText("");
+          }
+
+          await runRound(
+            [
+              ...roundPayload,
+              {
+                role: "assistant",
+                content: fullResponse,
+                toolCalls: validCalls,
+              },
+              ...toolMessages,
+            ],
+            round + 1,
+          );
+          return;
+        }
+
+        const assistantMsg: ChatMessage = {
+          id: makeId(),
+          role: "assistant",
+          text: fullResponse || "(empty response)",
+          timestamp: Date.now(),
+          durationMs: Date.now() - startedAt,
+          model: settings.model,
+          agent: activeAgent.name,
+          toolCalls: toolTraces.length > 0 ? toolTraces : undefined,
+        };
+        updateMessages(targetConvId, [...baseMessages, assistantMsg]);
+        if (targetConvId === activeIdRef.current) {
+          setStatusNotice(null);
+          setStreamingText("");
+          setStreaming(false);
+        }
+      };
+
+      await runRound(payload, 0);
     },
     [
       settings,
+      effectiveSettings,
+      activeBridgeUrl,
       activeAgent,
       workspace.files,
       workspace.includedPaths,
       workspace.selectedPath,
+      mcpProxyConnected,
+      externalMcpTools,
       updateMessages,
     ],
   );
@@ -290,11 +527,29 @@ function ForgeHome() {
     }
   };
 
-  const handleApplyCode = async (code: string) => {
+  const pendingApplyDiff = useMemo(() => {
+    if (!pendingApply) return [];
+    const existing = workspace.files.find((f) => f.path === pendingApply.path)?.content ?? "";
+    return computeLineDiff(existing, pendingApply.code);
+  }, [pendingApply, workspace.files]);
+
+  const handleApplyCode = (code: string) => {
     if (!workspace.selectedPath) return;
+    setApplyViewMode("diff");
+    setPendingApply({ path: workspace.selectedPath, code });
+  };
+
+  const confirmApplyCode = async () => {
+    if (!pendingApply) return;
+    const { path, code } = pendingApply;
+    setPendingApply(null);
     try {
-      await workspace.applyCodeToFile(workspace.selectedPath, code);
-      setStatusNotice(`Applied code to ${workspace.selectedPath}`);
+      const { persistedToDisk } = await workspace.applyCodeToFile(path, code);
+      setStatusNotice(
+        persistedToDisk
+          ? `Applied code to ${path}`
+          : `Updated in-memory copy of ${path} (upload mode)`,
+      );
     } catch (err: unknown) {
       setStatusNotice(err instanceof Error ? err.message : "Failed to apply code.");
     }
@@ -305,18 +560,18 @@ function ForgeHome() {
       if (s.name === "workspace-fs") {
         return {
           ...s,
-          toolsCount: workspace.files.length > 0 ? 3 : 0,
+          toolsCount: workspace.files.length > 0 ? WORKSPACE_FS_TOOLS.length : 0,
           status: (workspace.files.length > 0 ? "in-browser" : "disconnected") as
             "in-browser" | "disconnected",
         };
       }
       return {
         ...s,
-        status: (settings.mcpProxyUrl.trim() ? "connected" : "disconnected") as
-          "connected" | "disconnected",
+        toolsCount: mcpProxyConnected ? externalMcpTools.length : 0,
+        status: (mcpProxyConnected ? "connected" : "disconnected") as "connected" | "disconnected",
       };
     });
-  }, [workspace.files.length, settings.mcpProxyUrl]);
+  }, [workspace.files.length, mcpProxyConnected, externalMcpTools.length]);
 
   if (!settingsHydrated || !convsHydrated) {
     return <main className="forge-shell" />;
@@ -326,6 +581,14 @@ function ForgeHome() {
     <main className="forge-shell">
       <header className="topbar">
         <div className="brand">
+          <button
+            type="button"
+            className="icon-btn mobile-nav-btn"
+            aria-label="Toggle navigation"
+            onClick={() => setMobileNavOpen((v) => !v)}
+          >
+            <ForgeIcon name="menu" />
+          </button>
           <span className="brand-mark">F</span>
           <span>FORGE</span>
           <small>DYNAMIC CODE INTELLIGENCE</small>
@@ -347,6 +610,15 @@ function ForgeHome() {
         <div className="top-actions">
           <button
             type="button"
+            className="icon-btn mobile-inspector-btn"
+            aria-label="Toggle project scope"
+            title="Project Scope"
+            onClick={() => setMobileInspectorOpen((v) => !v)}
+          >
+            <ForgeIcon name="folder" />
+          </button>
+          <button
+            type="button"
             className="icon-btn"
             aria-label="Command Palette"
             title="Command Palette (Ctrl/Cmd + K)"
@@ -365,8 +637,17 @@ function ForgeHome() {
         </div>
       </header>
 
-      <div className="workspace">
-        <aside className="sidebar">
+      <div className={contextOpen ? "workspace" : "workspace inspector-collapsed"}>
+        {((isMobileNav && mobileNavOpen) || (isNarrowInspector && mobileInspectorOpen)) && (
+          <div
+            className="drawer-backdrop"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setMobileInspectorOpen(false);
+            }}
+          />
+        )}
+        <aside className={mobileNavOpen ? "sidebar mobile-open" : "sidebar"}>
           <button type="button" className="new-chat" onClick={handleNewChat}>
             <ForgeIcon name="plus" /> New chat <kbd>⌘ N</kbd>
           </button>
@@ -377,7 +658,10 @@ function ForgeHome() {
                 type="button"
                 key={item.label}
                 className={activeNav === item.label ? "nav-item active" : "nav-item"}
-                onClick={() => setActiveNav(item.label)}
+                onClick={() => {
+                  setActiveNav(item.label);
+                  setMobileNavOpen(false);
+                }}
               >
                 <ForgeIcon name={item.icon} /> {item.label}
               </button>
@@ -385,7 +669,20 @@ function ForgeHome() {
           </nav>
 
           <div className="sidebar-label">WORKSPACE</div>
-          <button type="button" className="project-card" onClick={handleOpenDirectory}>
+          <button
+            type="button"
+            className="project-card"
+            onClick={() => {
+              if (isNarrowInspector) {
+                setMobileInspectorOpen(true);
+              } else {
+                setContextOpen(true);
+              }
+              setActiveNav("Chat");
+              setMobileNavOpen(false);
+            }}
+            title="Open Project Scope Inspector"
+          >
             <div className="project-icon">⌘</div>
             <div>
               <strong>{workspace.workspaceName}</strong>
@@ -453,9 +750,24 @@ function ForgeHome() {
               >
                 ◈ MCP
               </button>
+              <button
+                type="button"
+                className={inspectorVisible ? "cap-btn active" : "cap-btn"}
+                onClick={() => {
+                  if (isNarrowInspector) {
+                    setMobileInspectorOpen((v) => !v);
+                  } else {
+                    setContextOpen((v) => !v);
+                  }
+                }}
+                title="Toggle Project Scope Inspector"
+              >
+                ◫ Context
+              </button>
               <div className="model-picker">
                 <span className={`tiny-dot ${healthStatus}`} />
                 <select
+                  aria-label="Select model"
                   value={settings.model}
                   onChange={(e) => updateSetting("model", e.target.value)}
                 >
@@ -595,24 +907,126 @@ function ForgeHome() {
           ) : activeNav === "MCP Servers" ? (
             <div className="view-pane">
               <div className="view-header">
-                <h3>MCP Servers</h3>
-                <button type="button" className="scope-btn" onClick={() => setSettingsOpen(true)}>
-                  Configure Proxy
-                </button>
+                <h3>MCP Servers ({mcpProxyConnected ? mcpServerItems.length + 1 : 1})</h3>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <button
+                    type="button"
+                    className="scope-btn"
+                    onClick={() => {
+                      void reloadMcpServers(activeBridgeUrl)
+                        .then((servers) => {
+                          setMcpServerItems(servers);
+                          return refreshMcpState();
+                        })
+                        .catch((err: unknown) =>
+                          setStatusNotice(
+                            err instanceof Error ? err.message : "Could not reach MCP bridge.",
+                          ),
+                        );
+                    }}
+                  >
+                    Reload
+                  </button>
+                  <button type="button" className="scope-btn" onClick={() => setSettingsOpen(true)}>
+                    Bridge URL
+                  </button>
+                </div>
               </div>
               <div className="mcp-list">
-                {mcpServers.map((m) => (
-                  <div className="mcp-card" key={m.name}>
+                <div className="mcp-card">
+                  <div className="mcp-icon">◈</div>
+                  <div className="mcp-copy">
+                    <strong>workspace-fs</strong>
+                    <p>Read and search files loaded into the browser workspace</p>
+                  </div>
+                  <span className="mcp-tools">
+                    {workspace.files.length > 0 ? WORKSPACE_FS_TOOLS.length : 0} tools
+                  </span>
+                  <span className="mcp-status">
+                    ● {workspace.files.length > 0 ? "in-browser" : "disconnected"}
+                  </span>
+                </div>
+                {mcpServerItems.map((srv) => (
+                  <div className="mcp-card" key={srv.name}>
                     <div className="mcp-icon">◈</div>
                     <div className="mcp-copy">
-                      <strong>{m.name}</strong>
-                      <p>{m.desc}</p>
+                      <strong>
+                        {srv.name} ({srv.transport})
+                      </strong>
+                      <p>
+                        {srv.error
+                          ? srv.error
+                          : srv.tools.map((t) => t.name).join(", ") || "No tools exposed"}
+                      </p>
                     </div>
-                    <span className="mcp-tools">{m.toolsCount} tools</span>
-                    <span className="mcp-status">● {m.status}</span>
+                    <span className="mcp-tools">{srv.toolsCount} tools</span>
+                    <span className="mcp-status">● {srv.status}</span>
+                    {srv.transport !== "builtin" && (
+                      <button
+                        type="button"
+                        className="scope-btn"
+                        style={{ flex: "none" }}
+                        onClick={() => {
+                          void toggleMcpServer(activeBridgeUrl, srv.name, srv.status !== "disabled")
+                            .then(() => refreshMcpState())
+                            .catch((err: unknown) =>
+                              setStatusNotice(
+                                err instanceof Error ? err.message : "Toggle failed.",
+                              ),
+                            );
+                        }}
+                      >
+                        {srv.status === "disabled" ? "Enable" : "Disable"}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
+              {mcpProxyConnected && (
+                <form
+                  className="mcp-add-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const name = newMcpName.trim();
+                    const target = newMcpTarget.trim();
+                    if (!name || !target) return;
+                    const config =
+                      target.startsWith("http://") || target.startsWith("https://")
+                        ? { url: target }
+                        : (() => {
+                            const parts = target.split(/\s+/);
+                            return { command: parts[0], args: parts.slice(1) };
+                          })();
+                    void addMcpServer(activeBridgeUrl, name, config, "workspace")
+                      .then(() => {
+                        setNewMcpName("");
+                        setNewMcpTarget("");
+                        return refreshMcpState();
+                      })
+                      .catch((err: unknown) =>
+                        setStatusNotice(err instanceof Error ? err.message : "Add server failed."),
+                      );
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={newMcpName}
+                    onChange={(e) => setNewMcpName(e.target.value)}
+                    placeholder="Server name (e.g. filesystem)"
+                    aria-label="MCP server name"
+                  />
+                  <input
+                    type="text"
+                    value={newMcpTarget}
+                    onChange={(e) => setNewMcpTarget(e.target.value)}
+                    placeholder="Command + args or https://... URL"
+                    aria-label="MCP command or URL"
+                  />
+                  <button type="submit" className="scope-btn" style={{ flex: "none" }}>
+                    Add Server
+                  </button>
+                </form>
+              )}
             </div>
           ) : activeNav === "Projects" ? (
             <div className="view-pane">
@@ -655,6 +1069,26 @@ function ForgeHome() {
                             : "SENT"}
                         </span>
                       </div>
+                      {m.toolCalls && m.toolCalls.length > 0 && (
+                        <details className="tool-trace">
+                          <summary>
+                            Used {m.toolCalls.length} tool{m.toolCalls.length > 1 ? "s" : ""}:{" "}
+                            {m.toolCalls.map((t) => t.name).join(", ")}
+                          </summary>
+                          <div className="tool-trace-list">
+                            {m.toolCalls.map((t, tIdx) => (
+                              <div
+                                key={tIdx}
+                                className={
+                                  t.status === "error" ? "tool-trace-item error" : "tool-trace-item"
+                                }
+                              >
+                                <strong>{t.name}</strong>({JSON.stringify(t.args)}) → {t.summary}
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
                       <MessageContent
                         text={m.text}
                         activeFilePath={workspace.selectedPath}
@@ -740,27 +1174,28 @@ function ForgeHome() {
         </section>
 
         <ContextInspector
-          isOpen={contextOpen}
+          isOpen={inspectorVisible}
+          mobileOpen={mobileInspectorOpen}
           workspaceName={workspace.workspaceName}
           files={workspace.files}
           selectedPath={workspace.selectedPath}
           includedPaths={workspace.includedPaths}
           stats={workspace.stats}
-          settings={settings}
+          settings={effectiveSettings}
           isLoading={workspace.isLoading}
           onSelectFile={(path) => workspace.setSelectedPath(path)}
+          onViewFile={(file) => setViewedFile(file)}
           onToggleIncluded={workspace.toggleIncluded}
+          onRemoveFile={workspace.removeFile}
+          onClearWorkspace={workspace.clearWorkspace}
           onOpenDirectory={handleOpenDirectory}
           onAddFiles={(list) => void workspace.addFileList(list)}
-          onClose={() => setContextOpen(false)}
+          onClose={() => {
+            setContextOpen(false);
+            setMobileInspectorOpen(false);
+          }}
         />
       </div>
-
-      {!contextOpen && (
-        <button type="button" className="reopen" onClick={() => setContextOpen(true)}>
-          Context <span>›</span>
-        </button>
-      )}
 
       <footer className="statusbar">
         <span>
@@ -798,6 +1233,94 @@ function ForgeHome() {
         }}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenFolder={handleOpenDirectory}
+      />
+
+      {pendingApply && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview code apply"
+          onClick={() => setPendingApply(null)}
+        >
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-title">
+              <div>
+                <span className="eyebrow">CONFIRM FILE WRITE</span>
+                <h3>Apply to {pendingApply.path}</h3>
+              </div>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <button
+                  type="button"
+                  className={applyViewMode === "diff" ? "cap-btn active" : "cap-btn"}
+                  onClick={() => setApplyViewMode("diff")}
+                >
+                  Diff
+                </button>
+                <button
+                  type="button"
+                  className={applyViewMode === "full" ? "cap-btn active" : "cap-btn"}
+                  onClick={() => setApplyViewMode("full")}
+                >
+                  Full Proposed
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setPendingApply(null)}
+                  aria-label="Close preview"
+                >
+                  <ForgeIcon name="close" />
+                </button>
+              </div>
+            </div>
+            <div className="modal-body">
+              {applyViewMode === "diff" ? (
+                <div className="file-viewer-scroll">
+                  {pendingApplyDiff.map((line, idx) => (
+                    <div className={`fv-line diff-${line.type}`} key={idx}>
+                      <span className="fv-num">
+                        {line.type === "remove" ? "-" : line.type === "add" ? "+" : " "}
+                      </span>
+                      <span className="fv-text">{line.text || " "}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <pre className="apply-diff-pre">
+                  <code>{pendingApply.code}</code>
+                </pre>
+              )}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="scope-btn"
+                  style={{ flex: "none" }}
+                  onClick={() => setPendingApply(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="code-btn apply"
+                  style={{ padding: "6px 14px", fontSize: "11px" }}
+                  onClick={() => void confirmApplyCode()}
+                >
+                  Confirm &amp; Write
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      <FileViewerModal
+        file={viewedFile}
+        onClose={() => setViewedFile(null)}
+        onAskAboutFile={(path) => {
+          workspace.setSelectedPath(path);
+          setActiveNav("Chat");
+          setInput((prev) => prev || `Explain and review ${path}: `);
+        }}
       />
     </main>
   );

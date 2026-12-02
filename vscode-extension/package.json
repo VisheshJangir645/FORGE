@@ -25,7 +25,7 @@
   "main": "./out/extension.js",
   "contributes": {
     "configuration": {
-      "title": "Code Assistant",
+      "title": "FORGE",
       "properties": {
         "assistant.provider": {
           "type": "string",

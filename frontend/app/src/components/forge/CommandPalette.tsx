@@ -41,7 +41,13 @@ export const CommandPalette: React.FC<Props> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="FORGE Command Palette"
+      onClick={onClose}
+    >
       <div className="cmdk-shell" onClick={(e) => e.stopPropagation()}>
         <Command label="FORGE Command Palette">
           <Command.Input placeholder="Type a command, model, agent, or recent chat..." autoFocus />

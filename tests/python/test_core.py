@@ -57,6 +57,18 @@ class TestAgent(unittest.TestCase):
             with self.assertRaises(ValueError):
                 get_agent_chain(model="gemini-2.5-pro", temperature=0.2, system_instruction="test")
 
+    def test_get_agent_chain_allows_braces_in_system_instruction(self):
+        get_agent_chain.cache_clear()
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "test-key"}, clear=False):
+            chain = get_agent_chain(
+                model="gemini-2.5-pro",
+                temperature=0.2,
+                system_instruction="Return JSON like {\"status\": \"ok\"}.",
+            )
+            prompt = chain.first
+            formatted = prompt.format_messages(chat_history=[], input="hello")
+            self.assertEqual(formatted[0].content, 'Return JSON like {"status": "ok"}.')
+
 
 if __name__ == "__main__":
     unittest.main()

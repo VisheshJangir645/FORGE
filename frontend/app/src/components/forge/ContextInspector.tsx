@@ -1,9 +1,10 @@
-import React, { useRef } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type { ForgeSettings, WorkspaceFile } from "../../types/forge";
 import { ForgeIcon } from "./ForgeIcon";
 
 interface Props {
   isOpen: boolean;
+  mobileOpen?: boolean;
   workspaceName: string;
   files: WorkspaceFile[];
   selectedPath: string | null;
@@ -12,7 +13,10 @@ interface Props {
   settings: ForgeSettings;
   isLoading: boolean;
   onSelectFile: (path: string) => void;
+  onViewFile?: (file: WorkspaceFile) => void;
   onToggleIncluded: (path: string) => void;
+  onRemoveFile: (path: string) => void;
+  onClearWorkspace: () => void;
   onOpenDirectory: () => void;
   onAddFiles: (fileList: FileList) => void;
   onClose: () => void;
@@ -20,6 +24,7 @@ interface Props {
 
 export const ContextInspector: React.FC<Props> = ({
   isOpen,
+  mobileOpen = false,
   workspaceName,
   files,
   selectedPath,
@@ -28,17 +33,27 @@ export const ContextInspector: React.FC<Props> = ({
   settings,
   isLoading,
   onSelectFile,
+  onViewFile,
   onToggleIncluded,
+  onRemoveFile,
+  onClearWorkspace,
   onOpenDirectory,
   onAddFiles,
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState("");
 
-  if (!isOpen) return null;
+  const filteredFiles = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return files;
+    return files.filter((f) => f.path.toLowerCase().includes(q));
+  }, [files, filter]);
+
+  if (!isOpen && !mobileOpen) return null;
 
   return (
-    <aside className="inspector">
+    <aside className={mobileOpen ? "inspector mobile-open" : "inspector"}>
       <div className="inspector-head">
         <div>
           <span className="eyebrow">CONTEXT</span>
@@ -89,6 +104,16 @@ export const ContextInspector: React.FC<Props> = ({
           >
             Add Files
           </button>
+          {files.length > 0 && (
+            <button
+              type="button"
+              className="scope-btn"
+              onClick={onClearWorkspace}
+              title="Clear loaded workspace"
+            >
+              Clear
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -104,15 +129,28 @@ export const ContextInspector: React.FC<Props> = ({
 
       <div className="inspector-section">
         <div className="section-title">
-          FILES IN CONTEXT <span>{files.length}</span>
+          FILES IN CONTEXT{" "}
+          <span>{filter.trim() ? `${filteredFiles.length}/${files.length}` : files.length}</span>
         </div>
+        {files.length > 5 && (
+          <input
+            type="search"
+            className="file-filter"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter files..."
+            aria-label="Filter workspace files"
+          />
+        )}
         {files.length === 0 ? (
           <p className="empty-files">
             No files loaded yet. Open a local folder or add files to inject real context into
             prompts.
           </p>
+        ) : filteredFiles.length === 0 ? (
+          <p className="empty-files">No files match &ldquo;{filter}&rdquo;.</p>
         ) : (
-          files.slice(0, 60).map((file) => {
+          filteredFiles.map((file) => {
             const isSelected = selectedPath === file.path;
             const isIncluded = includedPaths.has(file.path) || isSelected;
             return (
@@ -126,6 +164,16 @@ export const ContextInspector: React.FC<Props> = ({
                   <ForgeIcon name="code" />
                   <span className="file-path">{file.path}</span>
                 </button>
+                {onViewFile && (
+                  <button
+                    type="button"
+                    className="file-pin"
+                    onClick={() => onViewFile(file)}
+                    title={`View ${file.path}`}
+                  >
+                    view
+                  </button>
+                )}
                 <button
                   type="button"
                   className="file-pin"
@@ -133,6 +181,15 @@ export const ContextInspector: React.FC<Props> = ({
                   title={isIncluded ? "Included in prompt" : "Click to pin in prompt"}
                 >
                   {isIncluded ? "included" : "pin"}
+                </button>
+                <button
+                  type="button"
+                  className="file-pin"
+                  onClick={() => onRemoveFile(file.path)}
+                  title={`Remove ${file.path}`}
+                  aria-label={`Remove ${file.path}`}
+                >
+                  ×
                 </button>
               </div>
             );

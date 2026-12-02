@@ -68,12 +68,14 @@ with st.sidebar:
             "Custom System Instruction",
             value=TASK_PRESETS["General Assistant"],
             height=130,
+            key="system_prompt_custom",
         )
     else:
         system_prompt = st.text_area(
             "System Instruction",
             value=TASK_PRESETS[selected_preset],
             height=130,
+            key=f"system_prompt_{selected_preset}",
         )
 
     model_choice = st.selectbox("Model", DEFAULT_MODELS + ["Custom..."], index=0)
@@ -121,12 +123,11 @@ for msg in st.session_state.messages:
 user_input = st.chat_input("Ask anything — code, debugging, refactoring, architecture, or general tasks...")
 
 if user_input:
-    st.session_state.messages.append({"role": "user", "content": user_input})
     with st.chat_message("user"):
         st.markdown(user_input)
 
     history_messages = trim_history(
-        st.session_state.messages[:-1],
+        st.session_state.messages,
         max_messages=int(max_history_msgs),
         max_chars=int(max_history_chars),
     )
@@ -140,6 +141,7 @@ if user_input:
                     "input": user_input
                 })
             )
+            st.session_state.messages.append({"role": "user", "content": user_input})
             st.session_state.messages.append({"role": "assistant", "content": response})
         except Exception as e:
             st.error(f"Execution Error: {str(e)}")

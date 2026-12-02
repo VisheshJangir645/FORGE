@@ -6,12 +6,21 @@ export interface ForgeSettings {
   provider: ProviderType;
   baseUrl: string;
   apiKey: string;
+  rememberApiKey: boolean;
   model: string;
   temperature: number;
   systemPrompt: string;
   contextCharBudget: number;
   userInitials: string;
   mcpProxyUrl: string;
+  providerModels?: Partial<Record<ProviderType, string>>;
+}
+
+export interface ToolTraceEntry {
+  name: string;
+  args: Record<string, unknown>;
+  status: "ok" | "error";
+  summary: string;
 }
 
 export interface ChatMessage {
@@ -23,6 +32,7 @@ export interface ChatMessage {
   model?: string;
   agent?: string;
   error?: boolean;
+  toolCalls?: ToolTraceEntry[];
 }
 
 export interface Conversation {

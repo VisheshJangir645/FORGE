@@ -26,13 +26,38 @@ function parseSegments(raw: string): Segment[] {
   }
 
   if (lastIndex < raw.length) {
-    segments.push({ type: "text", content: raw.slice(lastIndex) });
+    const tail = raw.slice(lastIndex);
+    const unclosed = /^```([^\n`]*)\n([\s\S]*)$/.exec(tail);
+    if (unclosed) {
+      segments.push({
+        type: "code",
+        lang: unclosed[1].trim() || "text",
+        content: unclosed[2].replace(/\n$/, ""),
+      });
+    } else {
+      const fenceIdx = tail.search(/```[^\n`]*\n/);
+      if (fenceIdx >= 0) {
+        if (fenceIdx > 0) {
+          segments.push({ type: "text", content: tail.slice(0, fenceIdx) });
+        }
+        const openMatch = /^```([^\n`]*)\n([\s\S]*)$/.exec(tail.slice(fenceIdx));
+        if (openMatch) {
+          segments.push({
+            type: "code",
+            lang: openMatch[1].trim() || "text",
+            content: openMatch[2].replace(/\n$/, ""),
+          });
+        }
+      } else {
+        segments.push({ type: "text", content: tail });
+      }
+    }
   }
   return segments;
 }
 
 function renderInlineText(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g);
   return parts.map((part, idx) => {
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       return (
@@ -44,8 +69,52 @@ function renderInlineText(text: string): React.ReactNode[] {
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return <strong key={idx}>{part.slice(2, -2)}</strong>;
     }
+    const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(part);
+    if (linkMatch) {
+      return (
+        <a key={idx} href={linkMatch[2]} target="_blank" rel="noreferrer noopener">
+          {linkMatch[1]}
+        </a>
+      );
+    }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
+}
+
+function renderTextBlock(block: string, keyPrefix: string): React.ReactNode {
+  const lines = block.split("\n");
+  const isBulletList = lines.every((l) => /^\s*[-*]\s+/.test(l));
+  if (isBulletList) {
+    return (
+      <ul key={keyPrefix} className="msg-list">
+        {lines.map((l, i) => (
+          <li key={i}>{renderInlineText(l.replace(/^\s*[-*]\s+/, ""))}</li>
+        ))}
+      </ul>
+    );
+  }
+  const isOrderedList = lines.every((l) => /^\s*\d+\.\s+/.test(l));
+  if (isOrderedList) {
+    return (
+      <ol key={keyPrefix} className="msg-list">
+        {lines.map((l, i) => (
+          <li key={i}>{renderInlineText(l.replace(/^\s*\d+\.\s+/, ""))}</li>
+        ))}
+      </ol>
+    );
+  }
+  const headingMatch = /^(#{1,3})\s+(.*)$/.exec(block.trim());
+  if (headingMatch && !block.includes("\n")) {
+    const level = headingMatch[1].length;
+    if (level === 1) return <h3 key={keyPrefix}>{renderInlineText(headingMatch[2])}</h3>;
+    if (level === 2) return <h4 key={keyPrefix}>{renderInlineText(headingMatch[2])}</h4>;
+    return <h5 key={keyPrefix}>{renderInlineText(headingMatch[2])}</h5>;
+  }
+  return (
+    <p key={keyPrefix} style={{ whiteSpace: "pre-wrap" }}>
+      {renderInlineText(block)}
+    </p>
+  );
 }
 
 interface CodeCardProps {
@@ -125,11 +194,7 @@ export const MessageContent: React.FC<Props> = memo(({ text, activeFilePath, onA
         const paragraphs = seg.content.split(/\n{2,}/).filter((p) => p.trim().length > 0);
         return (
           <React.Fragment key={idx}>
-            {paragraphs.map((para, pIdx) => (
-              <p key={pIdx} style={{ whiteSpace: "pre-wrap" }}>
-                {renderInlineText(para)}
-              </p>
-            ))}
+            {paragraphs.map((para, pIdx) => renderTextBlock(para, `${idx}-${pIdx}`))}
           </React.Fragment>
         );
       })}

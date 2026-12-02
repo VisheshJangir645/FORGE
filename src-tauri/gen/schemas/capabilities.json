@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for FORGE desktop window","local":true,"windows":["main"],"permissions":["core:default",{"identifier":"shell:allow-execute","allow":[{"name":"binaries/bridge","sidecar":true}]}]}}

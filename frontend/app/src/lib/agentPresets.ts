@@ -46,8 +46,8 @@ export const DEFAULT_MCP_SERVERS: McpServerInfo[] = [
     status: "in-browser",
   },
   {
-    name: "local-mcp-proxy",
-    desc: "Optional local HTTP/SSE MCP bridge for git, terminal, and external tools",
+    name: "forge-workspace (builtin)",
+    desc: "Local Node bridge & builtin MCP host (auto-connects on http://127.0.0.1:4571)",
     toolsCount: 0,
     status: "disconnected",
   },

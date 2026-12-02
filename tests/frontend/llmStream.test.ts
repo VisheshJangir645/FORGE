@@ -4,6 +4,7 @@ import {
   fetchAvailableModels,
   getDefaultBaseUrl,
   parseStreamPayload,
+  probeOllamaWithFallbacks,
   streamCompletion,
 } from '../../frontend/app/src/lib/llmStream';
 import type { ForgeSettings } from '../../frontend/app/src/types/forge';
@@ -13,6 +14,7 @@ function makeSettings(overrides: Partial<ForgeSettings> = {}): ForgeSettings {
     provider: 'ollama',
     baseUrl: 'http://127.0.0.1:11434',
     apiKey: '',
+    rememberApiKey: false,
     model: 'llama3.1',
     temperature: 0.2,
     systemPrompt: '',
@@ -229,6 +231,107 @@ describe('streamCompletion', () => {
           controller.signal
         );
         expect(aborted).toBe(true);
+      }
+    );
+  });
+
+  test('provider-specific network error messages omit OLLAMA_ORIGINS for non-Ollama', async () => {
+    let oaiErr: Error | null = null;
+    await streamCompletion(
+      [{ role: 'user', content: 'hi' }],
+      makeSettings({ provider: 'openai-compatible', baseUrl: 'http://127.0.0.1:1' }),
+      {
+        onChunk: () => {},
+        onComplete: () => {},
+        onError: (e) => { oaiErr = e; },
+      }
+    );
+    expect(oaiErr?.message).toContain('openai-compatible');
+    expect(oaiErr?.message).not.toContain('OLLAMA_ORIGINS');
+  });
+});
+
+
+describe('probeOllamaWithFallbacks', () => {
+  test('falls back to bridge proxy URL when direct Ollama URL fails', async () => {
+    await withServer(
+      (req, res) => {
+        if (req.url === '/api/tags') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ models: [{ name: 'qwen2.5-coder:7b' }] }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      },
+      async (bridgeUrl) => {
+        const result = await probeOllamaWithFallbacks('http://127.0.0.1:1', bridgeUrl);
+        expect(result.models).toEqual(['qwen2.5-coder:7b']);
+        expect(result.resolvedBaseUrl).toBe(bridgeUrl);
+        expect(result.viaBridge).toBe(true);
+      }
+    );
+  });
+});
+
+
+describe('streamCompletion native tool calls', () => {
+  test('accumulates OpenAI delta.tool_calls and emits onToolCalls', async () => {
+    await withServer(
+      (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          'data: ' +
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: 'call_1', function: { name: 'workspace_read_file', arguments: '{"path":' } },
+                    ],
+                  },
+                },
+              ],
+            }) +
+            '\n'
+        );
+        res.write(
+          'data: ' +
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [{ index: 0, function: { arguments: '"README.md"}' } }],
+                  },
+                },
+              ],
+            }) +
+            '\n'
+        );
+        res.write('data: [DONE]\n');
+        res.end();
+      },
+      async (baseUrl) => {
+        let receivedCalls: any[] = [];
+        await streamCompletion(
+          [{ role: 'user', content: 'read readme' }],
+          makeSettings({ provider: 'openai-compatible', baseUrl }),
+          {
+            onChunk: () => {},
+            onToolCalls: (calls) => {
+              receivedCalls = calls;
+            },
+            onComplete: () => {},
+            onError: (e) => {
+              throw e;
+            },
+          },
+          undefined,
+          [{ name: 'workspace_read_file', description: 'Read file', inputSchema: { type: 'object', properties: {} } }]
+        );
+        expect(receivedCalls).toEqual([
+          { id: 'call_1', name: 'workspace_read_file', arguments: { path: 'README.md' } },
+        ]);
       }
     );
   });

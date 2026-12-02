@@ -3,11 +3,13 @@ import type { ForgeSettings } from "../types/forge";
 import { getDefaultBaseUrl } from "../lib/llmStream";
 
 const SETTINGS_KEY = "forge-settings-v1";
+const SESSION_KEY = "forge-session-api-key";
 
 export const DEFAULT_FORGE_SETTINGS: ForgeSettings = {
   provider: "ollama",
   baseUrl: getDefaultBaseUrl("ollama"),
   apiKey: "",
+  rememberApiKey: false,
   model: "llama3.1",
   temperature: 0.2,
   systemPrompt: "",
@@ -16,18 +18,38 @@ export const DEFAULT_FORGE_SETTINGS: ForgeSettings = {
   mcpProxyUrl: "",
 };
 
+function getInitialDesktopMcpUrl(): string {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return "http://127.0.0.1:4571";
+  }
+  return "";
+}
+
 export function useForgeSettings() {
-  const [settings, setSettings] = useState<ForgeSettings>(DEFAULT_FORGE_SETTINGS);
+  const [settings, setSettings] = useState<ForgeSettings>(() => ({
+    ...DEFAULT_FORGE_SETTINGS,
+    mcpProxyUrl: getInitialDesktopMcpUrl(),
+  }));
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
+      const sessionApiKey = sessionStorage.getItem(SESSION_KEY) ?? "";
       if (raw) {
         const parsed = JSON.parse(raw);
+        const rememberApiKey = Boolean(parsed.rememberApiKey);
+        const parsedMcpUrl = typeof parsed.mcpProxyUrl === "string" ? parsed.mcpProxyUrl : "";
         setSettings({
           ...DEFAULT_FORGE_SETTINGS,
           ...parsed,
+          mcpProxyUrl: parsedMcpUrl || getInitialDesktopMcpUrl(),
+          rememberApiKey,
+          apiKey: rememberApiKey
+            ? typeof parsed.apiKey === "string"
+              ? parsed.apiKey
+              : ""
+            : sessionApiKey,
           temperature:
             typeof parsed.temperature === "number" && !Number.isNaN(parsed.temperature)
               ? parsed.temperature
@@ -37,6 +59,8 @@ export function useForgeSettings() {
               ? parsed.contextCharBudget
               : DEFAULT_FORGE_SETTINGS.contextCharBudget,
         });
+      } else if (sessionApiKey) {
+        setSettings((prev) => ({ ...prev, apiKey: sessionApiKey }));
       }
     } catch {
       // Keep defaults on parse error
@@ -47,7 +71,17 @@ export function useForgeSettings() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      const toPersist: ForgeSettings = settings.rememberApiKey
+        ? settings
+        : { ...settings, apiKey: "" };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toPersist));
+      if (settings.rememberApiKey) {
+        sessionStorage.removeItem(SESSION_KEY);
+      } else if (settings.apiKey) {
+        sessionStorage.setItem(SESSION_KEY, settings.apiKey);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
+      }
     } catch {
       // Ignore storage quota errors
     }
@@ -55,18 +89,40 @@ export function useForgeSettings() {
 
   const updateSetting = useCallback(
     <K extends keyof ForgeSettings>(key: K, value: ForgeSettings[K]) => {
-      setSettings((prev) => ({ ...prev, [key]: value }));
+      setSettings((prev) => {
+        if (key === "model" && typeof value === "string") {
+          return {
+            ...prev,
+            model: value,
+            providerModels: { ...prev.providerModels, [prev.provider]: value },
+          };
+        }
+        return { ...prev, [key]: value };
+      });
     },
     [],
   );
 
   const setProvider = useCallback((provider: ForgeSettings["provider"]) => {
-    setSettings((prev) => ({
-      ...prev,
-      provider,
-      baseUrl: getDefaultBaseUrl(provider),
-      model: provider === "gemini" ? "gemini-2.5-flash" : prev.model,
-    }));
+    setSettings((prev) => {
+      const savedModels: Partial<Record<ForgeSettings["provider"], string>> = {
+        ...prev.providerModels,
+        [prev.provider]: prev.model,
+      };
+      const remembered = savedModels[provider];
+      let nextModel = remembered ?? "";
+      if (!nextModel) {
+        if (provider === "gemini") nextModel = "gemini-2.5-flash";
+        else if (provider === "ollama") nextModel = "llama3.1";
+      }
+      return {
+        ...prev,
+        provider,
+        baseUrl: getDefaultBaseUrl(provider),
+        model: nextModel,
+        providerModels: savedModels,
+      };
+    });
   }, []);
 
   return { settings, updateSetting, setProvider, hydrated };

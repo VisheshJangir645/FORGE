@@ -36,6 +36,25 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && req.url === '/models') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: defaultModel }] }));
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/chat/completions') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Transfer-Encoding': 'chunked',
+    });
+    sendChunks(res, [
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: 'hello' } }] }) + '\n',
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: ' world' } }] }) + '\n',
+      'data: [DONE]\n',
+    ]);
+    return;
+  }
+
   if (req.method === 'POST' && req.url === '/generate') {
     res.writeHead(200, {
       'Content-Type': 'application/x-ndjson',

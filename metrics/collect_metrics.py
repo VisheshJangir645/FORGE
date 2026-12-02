@@ -19,6 +19,8 @@ EXCLUDE_DIRS = {
     ".git",
     "node_modules",
     "dist",
+    "dist-desktop",
+    "target",
     "out",
     "__pycache__",
     ".venv",
@@ -114,8 +116,9 @@ def collect_inventory() -> dict:
     groups = [
         ("Python Core & UI (app.py, core/)", lambda r: r == "app.py" or r.startswith("core/")),
         ("FORGE App Source (frontend/app/src)", lambda r: r.startswith("frontend/app/src/")),
-        ("FORGE Packages (frontend/app/packages)", lambda r: r.startswith("frontend/app/packages/")),
-        ("FORGE Config & Migrations", lambda r: r.startswith("frontend/app/") and not r.startswith("frontend/app/src/") and not r.startswith("frontend/app/packages/")),
+        ("Bridge, Shared & Desktop (bridge/, shared/, src-tauri/)", lambda r: r.startswith("bridge/") or r.startswith("shared/") or r.startswith("src-tauri/")),
+        ("FORGE Config (frontend/app)", lambda r: r.startswith("frontend/app/") and not r.startswith("frontend/app/src/")),
+        ("Web Download Page (web frontend/app)", lambda r: r.startswith("web frontend/app/")),
         ("VS Code Extension (vscode-extension/src)", lambda r: r.startswith("vscode-extension/src/")),
         ("Test Suites & Mocks (tests/)", lambda r: r.startswith("tests/")),
         ("Root Config & Docs", lambda r: "/" not in r and r != "app.py"),
@@ -219,6 +222,8 @@ def collect_test_and_build_checks() -> dict:
 
     # 6. Python unittest
     py_unit = run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "tests/python", "-v"])
+    m_py = re.search(r"Ran\s+(\d+)\s+test", py_unit["stdout"] + "\n" + py_unit["stderr"])
+    py_passed = int(m_py.group(1)) if (py_unit["ok"] and m_py) else 0
 
     return {
         "suites": [
@@ -264,7 +269,7 @@ def collect_test_and_build_checks() -> dict:
             },
             {
                 "name": "Python Unit Tests (unittest tests/python)",
-                "passed": 5 if py_unit["ok"] else 0,
+                "passed": py_passed,
                 "failed": 0 if py_unit["ok"] else 1,
                 "expects": 0,
                 "duration_s": py_unit["duration_s"],

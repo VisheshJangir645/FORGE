@@ -56,6 +56,21 @@ async function resolveOllamaModel(baseUrl: string, configuredModel: string): Pro
     return 'llama3.1';
 }
 
+async function extractHttpError(res: Response, fallbackPrefix: string): Promise<string> {
+    let msg = `${fallbackPrefix} HTTP ${res.status}`;
+    try {
+        const data: any = await res.json();
+        if (typeof data?.error === 'string' && data.error) {
+            msg = data.error;
+        } else if (typeof data?.error?.message === 'string' && data.error.message) {
+            msg = data.error.message;
+        }
+    } catch {
+        // Keep HTTP status fallback
+    }
+    return msg;
+}
+
 class PreviewProvider implements vscode.TextDocumentContentProvider {
     static scheme = 'assistant-preview';
     private contents = new Map<string, string>();
@@ -78,7 +93,7 @@ class PreviewProvider implements vscode.TextDocumentContentProvider {
 }
 
 export function activate(context: vscode.ExtensionContext) {
-    const outputChannel = vscode.window.createOutputChannel('Code Assistant');
+    const outputChannel = vscode.window.createOutputChannel('FORGE');
     const previewProvider = new PreviewProvider();
     context.subscriptions.push(
         outputChannel,
@@ -137,7 +152,7 @@ export function activate(context: vscode.ExtensionContext) {
                 body: JSON.stringify({ instruction, fileContext, language, mode, model: configuredModel || undefined, temperature }),
                 signal,
             });
-            if (!res.ok) throw new Error(`Bridge HTTP ${res.status}`);
+            if (!res.ok) throw new Error(await extractHttpError(res, 'Bridge'));
             if (!res.body) throw new Error('No response body from bridge');
             await consumeTextStream(res.body, onChunk);
         };
@@ -159,7 +174,7 @@ export function activate(context: vscode.ExtensionContext) {
                 }),
                 signal,
             });
-            if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+            if (!res.ok) throw new Error(await extractHttpError(res, 'Ollama'));
             if (!res.body) throw new Error('No response body from Ollama');
             await consumeTextStream(res.body, onChunk);
         };
@@ -187,7 +202,7 @@ export function activate(context: vscode.ExtensionContext) {
                 }),
                 signal,
             });
-            if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+            if (!res.ok) throw new Error(await extractHttpError(res, 'API'));
             if (!res.body) throw new Error('No response body from API');
             await consumeTextStream(res.body, onChunk);
         };
@@ -278,30 +293,34 @@ export function activate(context: vscode.ExtensionContext) {
         let fullResponse = '';
         let previewOpened = false;
         let lastFlush = 0;
+        let previewQueue: Promise<void> = Promise.resolve();
 
-        const updateLivePreview = async (force = false) => {
+        const updateLivePreview = (force = false): Promise<void> => {
             const now = Date.now();
-            if (!force && now - lastFlush < 120) return;
+            if (!force && now - lastFlush < 120) return previewQueue;
             lastFlush = now;
 
-            const content = mode === 'edit' ? buildEditPreview(fullResponse) : fullResponse;
-            previewProvider.setContent(previewUri, content);
+            previewQueue = previewQueue.then(async () => {
+                const content = mode === 'edit' ? buildEditPreview(fullResponse) : fullResponse;
+                previewProvider.setContent(previewUri, content);
 
-            if (!previewOpened) {
-                previewOpened = true;
-                activePreviews.add(previewUri.toString());
-                if (mode === 'edit') {
-                    await vscode.commands.executeCommand(
-                        'vscode.diff',
-                        originalUri,
-                        previewUri,
-                        `Proposed Edit: ${originalUri.path.split('/').pop()}`
-                    );
-                } else {
-                    const doc = await vscode.workspace.openTextDocument(previewUri);
-                    await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+                if (!previewOpened) {
+                    previewOpened = true;
+                    activePreviews.add(previewUri.toString());
+                    if (mode === 'edit') {
+                        await vscode.commands.executeCommand(
+                            'vscode.diff',
+                            originalUri,
+                            previewUri,
+                            `Proposed Edit: ${originalUri.path.split('/').pop()}`
+                        );
+                    } else {
+                        const doc = await vscode.workspace.openTextDocument(previewUri);
+                        await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+                    }
                 }
-            }
+            });
+            return previewQueue;
         };
 
         try {
@@ -318,6 +337,7 @@ export function activate(context: vscode.ExtensionContext) {
             );
             await updateLivePreview(true);
         } catch (err: any) {
+            await previewQueue.catch(() => undefined);
             if (err.name === 'AbortError') {
                 await cleanupPreview();
             } else {

@@ -5,8 +5,11 @@ __pycache__/
 
 # Build outputs
 dist/
+dist-desktop/
 out/
 *.vsix
+src-tauri/target/
+src-tauri/binaries/*.exe
 
 # Environment files
 .env

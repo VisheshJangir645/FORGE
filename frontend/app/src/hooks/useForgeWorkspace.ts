@@ -171,16 +171,19 @@ export function useForgeWorkspace() {
             }>;
           })
         | undefined;
+      let persistedToDisk = false;
       if (writableHandle && typeof writableHandle.createWritable === "function") {
         const writable = await writableHandle.createWritable();
         await writable.write(newContent);
         await writable.close();
+        persistedToDisk = true;
       }
       setFiles((prev) =>
         prev.map((f) =>
           f.path === path ? { ...f, content: newContent, size: newContent.length } : f,
         ),
       );
+      return { persistedToDisk };
     },
     [files],
   );
@@ -194,6 +197,24 @@ export function useForgeWorkspace() {
     };
   }, [files]);
 
+  const removeFile = useCallback((path: string) => {
+    setFiles((prev) => prev.filter((f) => f.path !== path));
+    setIncludedPaths((prev) => {
+      if (!prev.has(path)) return prev;
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    setSelectedPath((prev) => (prev === path ? null : prev));
+  }, []);
+
+  const clearWorkspace = useCallback(() => {
+    setWorkspaceName("No folder loaded");
+    setFiles([]);
+    setSelectedPath(null);
+    setIncludedPaths(new Set());
+  }, []);
+
   return {
     workspaceName,
     files,
@@ -204,6 +225,8 @@ export function useForgeWorkspace() {
     openDirectory,
     addFileList,
     applyCodeToFile,
+    removeFile,
+    clearWorkspace,
     isLoading,
     stats,
   };

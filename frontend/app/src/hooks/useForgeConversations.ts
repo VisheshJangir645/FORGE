@@ -18,10 +18,18 @@ function createEmptyConversation(model: string, agent: string): Conversation {
   };
 }
 
+function persistConversations(data: Record<string, Conversation>) {
+  try {
+    localStorage.setItem(CONVS_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function deriveTitle(text: string): string {
   const clean = text
     .replace(/```[\s\S]*?```/g, "")
-    .replace(/[`*~_>#]/g, "")
+    .replace(/[`*~>#]/g, "")
     .trim();
   if (!clean) return "New chat";
   return clean.length > 36 ? `${clean.slice(0, 36)}...` : clean;
@@ -51,7 +59,8 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
       setActiveId(sorted[0]);
     } else {
       const fresh = createEmptyConversation(defaultModel, defaultAgent);
-      setConversations({ [fresh.id]: fresh });
+      const initial = { [fresh.id]: fresh };
+      setConversations(initial);
       setActiveId(fresh.id);
     }
     setHydrated(true);
@@ -60,19 +69,16 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
 
   useEffect(() => {
     if (!hydrated) return;
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(CONVS_KEY, JSON.stringify(conversations));
-      } catch {
-        // Ignore quota errors
-      }
-    }, 250);
-    return () => window.clearTimeout(timer);
+    persistConversations(conversations);
   }, [conversations, hydrated]);
 
   const startNewChat = useCallback((model: string, agent: string) => {
     const fresh = createEmptyConversation(model, agent);
-    setConversations((prev) => ({ ...prev, [fresh.id]: fresh }));
+    setConversations((prev) => {
+      const next = { ...prev, [fresh.id]: fresh };
+      persistConversations(next);
+      return next;
+    });
     setActiveId(fresh.id);
     return fresh.id;
   }, []);
@@ -81,7 +87,7 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
     setConversations((prev) => {
       const existing = prev[convId];
       if (!existing) return prev;
-      return {
+      const next = {
         ...prev,
         [convId]: {
           ...existing,
@@ -90,32 +96,41 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
           updatedAt: Date.now(),
         },
       };
+      persistConversations(next);
+      return next;
     });
   }, []);
 
   const deleteConversation = useCallback(
     (id: string) => {
-      const remaining = Object.keys(conversations).filter((k) => k !== id);
-      if (remaining.length === 0) {
-        const fresh = createEmptyConversation(defaultModel, defaultAgent);
-        setConversations({ [fresh.id]: fresh });
-        setActiveId(fresh.id);
-        return;
-      }
-      const next = { ...conversations };
-      delete next[id];
-      setConversations(next);
-      if (id === activeId) {
-        const sorted = remaining.sort((a, b) => next[b].updatedAt - next[a].updatedAt);
-        setActiveId(sorted[0]);
-      }
+      setConversations((prev) => {
+        const remaining = Object.keys(prev).filter((k) => k !== id);
+        if (remaining.length === 0) {
+          const fresh = createEmptyConversation(defaultModel, defaultAgent);
+          const next = { [fresh.id]: fresh };
+          persistConversations(next);
+          setActiveId(fresh.id);
+          return next;
+        }
+        const next = { ...prev };
+        delete next[id];
+        persistConversations(next);
+        setActiveId((curr) => {
+          if (curr !== id) return curr;
+          const sorted = remaining.sort((a, b) => next[b].updatedAt - next[a].updatedAt);
+          return sorted[0];
+        });
+        return next;
+      });
     },
-    [conversations, activeId, defaultModel, defaultAgent],
+    [defaultModel, defaultAgent],
   );
 
   const clearAllConversations = useCallback(() => {
     const fresh = createEmptyConversation(defaultModel, defaultAgent);
-    setConversations({ [fresh.id]: fresh });
+    const next = { [fresh.id]: fresh };
+    persistConversations(next);
+    setConversations(next);
     setActiveId(fresh.id);
   }, [defaultModel, defaultAgent]);
 

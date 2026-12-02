@@ -94,7 +94,8 @@ export const CapabilitiesPanel: React.FC<Props> = ({
           </div>
           <div className="mcp-note">
             <strong>MCP stays scoped.</strong> In-browser workspace tools only access files you
-            explicitly load; external MCP tools require a local proxy URL in Settings.
+            explicitly load; the local bridge auto-connects on <code>http://127.0.0.1:4571</code>{" "}
+            when running, or set a custom Bridge URL in Settings.
           </div>
         </>
       )}

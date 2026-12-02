@@ -2,9 +2,15 @@
   "name": "forge",
   "private": true,
   "scripts": {
+    "bridge": "node bridge/server.mjs",
+    "desktop:bridge": "bun build --compile bridge/server.mjs --outfile src-tauri/binaries/bridge-x86_64-pc-windows-msvc.exe",
+    "desktop:dev": "bunx @tauri-apps/cli dev",
+    "desktop:build": "bunx @tauri-apps/cli build",
     "test:frontend": "bun test tests/frontend",
+    "test:integration": "bun test tests/integration",
     "test:extension": "node --test tests/extension/*.test.mjs",
+    "test:bridge": "node --test tests/bridge/*.test.mjs",
     "test:python": "python -m unittest discover -s tests/python -v",
-    "test": "bun run test:frontend && bun run test:extension"
+    "test": "bun run test:frontend && bun run test:integration && bun run test:extension && bun run test:bridge"
   }
 }
