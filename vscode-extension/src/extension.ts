@@ -1,6 +1,60 @@
 import * as vscode from 'vscode';
+import { readFileSync } from 'fs';
+import { homedir } from 'os';
+import { join } from 'path';
+import {
+    buildBoundedContext,
+    consumeTextStream,
+    stripOuterCodeFence,
+} from './streamParser';
+
+type ProviderMode = 'auto' | 'bridge' | 'ollama' | 'openai-compatible';
+type TaskMode = 'edit' | 'explain';
+
+interface CustomPromptPreset {
+    label: string;
+    instruction: string;
+    mode: TaskMode;
+}
 
 let previewIdCounter = 0;
+
+function resolveBridgeUrl(config: vscode.WorkspaceConfiguration): string {
+    const host = config.get<string>('bridgeHost', 'http://127.0.0.1').replace(/\/$/, '');
+    const inspected = config.inspect<number>('serverPort');
+    const hasExplicitSetting = inspected?.globalValue !== undefined || inspected?.workspaceValue !== undefined;
+
+    if (hasExplicitSetting) {
+        return `${host}:${config.get<number>('serverPort', 4571)}`;
+    }
+
+    try {
+        const discoveryPath = join(homedir(), '.code-assistant', 'server.json');
+        const data = JSON.parse(readFileSync(discoveryPath, 'utf-8'));
+        if (typeof data.port === 'number' && data.port > 0) {
+            return `${host}:${data.port}`;
+        }
+    } catch {
+        // Fall back to configured default port
+    }
+    return `${host}:${config.get<number>('serverPort', 4571)}`;
+}
+
+async function resolveOllamaModel(baseUrl: string, configuredModel: string): Promise<string> {
+    if (configuredModel.trim()) return configuredModel.trim();
+    try {
+        const res = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+            const data: any = await res.json();
+            if (Array.isArray(data.models) && data.models[0]?.name) {
+                return data.models[0].name;
+            }
+        }
+    } catch {
+        // Fall back if tags endpoint is unavailable
+    }
+    return 'llama3.1';
+}
 
 class PreviewProvider implements vscode.TextDocumentContentProvider {
     static scheme = 'assistant-preview';
@@ -24,13 +78,14 @@ class PreviewProvider implements vscode.TextDocumentContentProvider {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+    const outputChannel = vscode.window.createOutputChannel('Code Assistant');
     const previewProvider = new PreviewProvider();
     context.subscriptions.push(
+        outputChannel,
         vscode.workspace.registerTextDocumentContentProvider(PreviewProvider.scheme, previewProvider)
     );
 
     const activePreviews = new Set<string>();
-
     context.subscriptions.push(
         vscode.workspace.onDidCloseTextDocument((doc) => {
             if (doc.uri.scheme === PreviewProvider.scheme) {
@@ -40,10 +95,9 @@ export function activate(context: vscode.ExtensionContext) {
         })
     );
 
-    // Global state for generation
     let isGenerating = false;
     let abortController: AbortController | null = null;
-    let statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     statusBarItem.command = 'assistant.cancel';
     context.subscriptions.push(statusBarItem);
 
@@ -54,270 +108,333 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.commands.executeCommand('setContext', 'assistant.isGenerating', false);
     };
 
-    let cancelDisposable = vscode.commands.registerCommand('assistant.cancel', () => {
-        if (isGenerating && abortController) {
-            abortController.abort();
-            vscode.window.showInformationMessage("Assistant generation cancelled.");
-            cleanupGeneration();
-        }
-    });
+    const streamCompletion = async (
+        instruction: string,
+        fileContext: string,
+        language: string,
+        mode: TaskMode,
+        signal: AbortSignal,
+        onChunk: (chunk: string) => void
+    ): Promise<void> => {
+        const config = vscode.workspace.getConfiguration('assistant');
+        const provider = config.get<ProviderMode>('provider', 'auto');
+        const bridgeUrl = resolveBridgeUrl(config);
+        const ollamaUrl = config.get<string>('ollamaBaseUrl', 'http://localhost:11434').replace(/\/$/, '');
+        const apiBaseUrl = config.get<string>('apiBaseUrl', '').replace(/\/$/, '');
+        const apiKey = config.get<string>('apiKey', '');
+        const configuredModel = config.get<string>('model', '');
+        const temperature = config.get<number>('temperature', 0.2);
 
-    let generateDisposable = vscode.commands.registerCommand('assistant.generate', async () => {
+        const systemPrompt = mode === 'edit'
+            ? `You are a versatile code editing assistant for ${language || 'source'} files. Output ONLY the replacement/inserted code without markdown code fences or prose.`
+            : `You are an expert technical assistant. Analyze the provided ${language || 'source'} context and answer clearly in Markdown.`;
+
+        const tryBridge = async () => {
+            outputChannel.appendLine(`[Bridge] POST ${bridgeUrl}/generate`);
+            const res = await fetch(`${bridgeUrl}/generate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ instruction, fileContext, language, mode, model: configuredModel || undefined, temperature }),
+                signal,
+            });
+            if (!res.ok) throw new Error(`Bridge HTTP ${res.status}`);
+            if (!res.body) throw new Error('No response body from bridge');
+            await consumeTextStream(res.body, onChunk);
+        };
+
+        const tryOllama = async () => {
+            const model = await resolveOllamaModel(ollamaUrl, configuredModel);
+            outputChannel.appendLine(`[Ollama] POST ${ollamaUrl}/api/chat (model=${model})`);
+            const res = await fetch(`${ollamaUrl}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model,
+                    stream: true,
+                    options: { temperature },
+                    messages: [
+                        { role: 'system', content: `${systemPrompt}\n\nContext:\n${fileContext}` },
+                        { role: 'user', content: instruction },
+                    ],
+                }),
+                signal,
+            });
+            if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+            if (!res.body) throw new Error('No response body from Ollama');
+            await consumeTextStream(res.body, onChunk);
+        };
+
+        const tryOpenAiCompatible = async () => {
+            if (!apiBaseUrl) {
+                throw new Error('assistant.apiBaseUrl is empty. Configure it in VS Code settings.');
+            }
+            const model = configuredModel.trim() || 'gpt-4o-mini';
+            outputChannel.appendLine(`[OpenAI-Compatible] POST ${apiBaseUrl}/chat/completions (model=${model})`);
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (apiKey.trim()) headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+
+            const res = await fetch(`${apiBaseUrl}/chat/completions`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    model,
+                    stream: true,
+                    temperature,
+                    messages: [
+                        { role: 'system', content: `${systemPrompt}\n\nContext:\n${fileContext}` },
+                        { role: 'user', content: instruction },
+                    ],
+                }),
+                signal,
+            });
+            if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+            if (!res.body) throw new Error('No response body from API');
+            await consumeTextStream(res.body, onChunk);
+        };
+
+        if (provider === 'bridge') {
+            await tryBridge();
+        } else if (provider === 'ollama') {
+            await tryOllama();
+        } else if (provider === 'openai-compatible') {
+            await tryOpenAiCompatible();
+        } else {
+            try {
+                await tryBridge();
+            } catch (bridgeErr: any) {
+                if (bridgeErr.name === 'AbortError') throw bridgeErr;
+                outputChannel.appendLine(`[Auto] Bridge unavailable (${bridgeErr.message}), falling back to direct Ollama...`);
+                await tryOllama();
+            }
+        }
+    };
+
+    const runWorkflow = async (instruction: string, mode: TaskMode) => {
         if (isGenerating) {
-            vscode.window.showWarningMessage("Already generating — press Escape or click the status bar to cancel first.");
+            vscode.window.showWarningMessage('Already generating — press Escape or click the status bar to cancel first.');
             return;
         }
 
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
-            vscode.window.showInformationMessage("Open a file first to use the Assistant.");
+            vscode.window.showInformationMessage('Open a file first to use the Assistant.');
             return;
         }
 
-        const instruction = await vscode.window.showInputBox({
-            prompt: 'Enter instruction for the Assistant',
-            placeHolder: 'e.g. Write a function that...'
-        });
-
-        if (instruction === undefined) {
-            return;
-        }
-        
-        const trimmedInstruction = instruction.trim();
-        if (!trimmedInstruction) {
-            return;
-        }
-
+        const config = vscode.workspace.getConfiguration('assistant');
+        const charBudget = config.get<number>('contextCharBudget', 12000);
         const originalDocument = editor.document;
         const originalUri = originalDocument.uri;
         const language = originalDocument.languageId;
         const selection = editor.selection;
-        
-        let fileContext = '';
-        let targetSelection: vscode.Selection | vscode.Position = selection;
+        const originalFullText = originalDocument.getText();
+        const startOffset = originalDocument.offsetAt(selection.start);
+        const endOffset = originalDocument.offsetAt(selection.end);
 
-        if (selection.isEmpty) {
-            fileContext = originalDocument.getText();
-            targetSelection = selection.active;
-        } else {
-            fileContext = originalDocument.getText(selection);
-            targetSelection = selection;
-        }
+        const fileContext = buildBoundedContext(
+            originalFullText,
+            startOffset,
+            endOffset,
+            selection.isEmpty,
+            charBudget
+        );
 
         isGenerating = true;
         abortController = new AbortController();
-        statusBarItem.text = "$(loading~spin) Assistant: Generating... (Click to Cancel)";
+        statusBarItem.text = '$(loading~spin) Assistant: Generating... (Click to Cancel)';
         statusBarItem.show();
         await vscode.commands.executeCommand('setContext', 'assistant.isGenerating', true);
 
+        previewIdCounter++;
+        const ext = mode === 'explain' ? 'md' : (originalUri.path.split('.').pop() || 'txt');
+        const previewUri = vscode.Uri.parse(
+            `${PreviewProvider.scheme}://preview/Assistant_${mode}_${previewIdCounter}.${ext}`
+        );
+
+        const cleanupPreview = async () => {
+            if (!activePreviews.has(previewUri.toString())) return;
+            previewProvider.deleteContent(previewUri);
+            activePreviews.delete(previewUri.toString());
+
+            for (const group of vscode.window.tabGroups.all) {
+                for (const tab of group.tabs) {
+                    if (tab.input instanceof vscode.TabInputTextDiff && tab.input.modified.toString() === previewUri.toString()) {
+                        await vscode.window.tabGroups.close(tab);
+                    } else if (tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === previewUri.toString()) {
+                        await vscode.window.tabGroups.close(tab);
+                    }
+                }
+            }
+        };
+
+        const buildEditPreview = (rawText: string) => {
+            const cleaned = stripOuterCodeFence(rawText);
+            if (!selection.isEmpty) {
+                return originalFullText.slice(0, startOffset) + cleaned + originalFullText.slice(endOffset);
+            }
+            return originalFullText.slice(0, startOffset) + cleaned + originalFullText.slice(startOffset);
+        };
+
+        let fullResponse = '';
+        let previewOpened = false;
+        let lastFlush = 0;
+
+        const updateLivePreview = async (force = false) => {
+            const now = Date.now();
+            if (!force && now - lastFlush < 120) return;
+            lastFlush = now;
+
+            const content = mode === 'edit' ? buildEditPreview(fullResponse) : fullResponse;
+            previewProvider.setContent(previewUri, content);
+
+            if (!previewOpened) {
+                previewOpened = true;
+                activePreviews.add(previewUri.toString());
+                if (mode === 'edit') {
+                    await vscode.commands.executeCommand(
+                        'vscode.diff',
+                        originalUri,
+                        previewUri,
+                        `Proposed Edit: ${originalUri.path.split('/').pop()}`
+                    );
+                } else {
+                    const doc = await vscode.workspace.openTextDocument(previewUri);
+                    await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+                }
+            }
+        };
+
         try {
-            const config = vscode.workspace.getConfiguration('assistant');
-            const port = config.get<number>('serverPort', 4571);
-
-            const res = await fetch(`http://localhost:${port}/generate`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    instruction: trimmedInstruction,
-                    fileContext: fileContext,
-                    language: language
-                }),
-                signal: abortController.signal
-            });
-
-            if (!res.ok) {
-                throw new Error(`HTTP error! status: ${res.status}`);
-            }
-
-            if (!res.body) {
-                throw new Error("No response body");
-            }
-
-            let fullResponse = '';
-            
-            // For Node 18+ native fetch, res.body can be consumed as an async iterable or using a web streams reader.
-            // Some environments use Node-fetch which differs slightly. We use the most robust Web Streams approach if available.
-            let reader;
-            if (typeof (res.body as any).getReader === 'function') {
-                reader = (res.body as any).getReader();
-            }
-
-            const decoder = new TextDecoder('utf-8');
-            let buffer = '';
-
-            if (reader) {
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || ''; // Keep the last partial line in the buffer
-                    
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        try {
-                            const data = JSON.parse(line);
-                            if (data.error) {
-                                throw new Error(data.error);
-                            }
-                            if (data.chunk) {
-                                fullResponse += data.chunk;
-                            }
-                        } catch (e) {
-                            console.warn("Failed to parse NDJSON line:", line);
-                            // Do not abort stream on a single malformed line
-                        }
-                    }
+            await streamCompletion(
+                instruction,
+                fileContext,
+                language,
+                mode,
+                abortController.signal,
+                (chunk) => {
+                    fullResponse += chunk;
+                    void updateLivePreview(false);
                 }
+            );
+            await updateLivePreview(true);
+        } catch (err: any) {
+            if (err.name === 'AbortError') {
+                await cleanupPreview();
             } else {
-                // Fallback for some Node environments where res.body is an async iterable directly
-                for await (const chunk of (res.body as any)) {
-                    buffer += decoder.decode(chunk, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-                    
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        try {
-                            const data = JSON.parse(line);
-                            if (data.error) {
-                                throw new Error(data.error);
-                            }
-                            if (data.chunk) {
-                                fullResponse += data.chunk;
-                            }
-                        } catch (e) {
-                            console.warn("Failed to parse NDJSON line:", line);
-                        }
-                    }
-                }
+                outputChannel.appendLine(`[Error] ${err.message || err}`);
+                vscode.window.showErrorMessage(`Assistant Error: ${err.message || 'Check Assistant output channel.'}`);
+                await cleanupPreview();
             }
+            return;
+        } finally {
+            cleanupGeneration();
+        }
 
-            // Flush any remaining buffer
-            if (buffer.trim()) {
-                try {
-                    const data = JSON.parse(buffer);
-                    if (data.error) throw new Error(data.error);
-                    if (data.chunk) fullResponse += data.chunk;
-                } catch (e) {
-                    console.warn("Failed to parse final NDJSON line:", buffer);
-                }
-            }
+        if (mode === 'explain') {
+            return;
+        }
 
-            if (!fullResponse) {
-                vscode.window.showErrorMessage("Assistant returned an empty response.");
+        const cleanedResponse = stripOuterCodeFence(fullResponse);
+        if (!cleanedResponse.trim()) {
+            vscode.window.showErrorMessage('Assistant returned an empty response.');
+            await cleanupPreview();
+            return;
+        }
+
+        const userChoice = await vscode.window.showInformationMessage(
+            'Accept Assistant Edit?',
+            'Accept',
+            'Reject'
+        );
+
+        if (userChoice === 'Accept') {
+            if (!activePreviews.has(previewUri.toString())) {
+                vscode.window.showErrorMessage('Diff was already closed. Cannot apply edit.');
                 return;
             }
 
-            const originalFullText = originalDocument.getText();
-            let newFullText = '';
-
-            if (targetSelection instanceof vscode.Selection && !targetSelection.isEmpty) {
-                const startIndex = originalDocument.offsetAt(targetSelection.start);
-                const endIndex = originalDocument.offsetAt(targetSelection.end);
-                newFullText = originalFullText.substring(0, startIndex) + 
-                              fullResponse + 
-                              originalFullText.substring(endIndex);
-            } else {
-                const insertIndex = originalDocument.offsetAt(targetSelection as vscode.Position);
-                newFullText = originalFullText.substring(0, insertIndex) + 
-                              fullResponse + 
-                              originalFullText.substring(insertIndex);
-            }
-
-            previewIdCounter++;
-            const previewUri = vscode.Uri.parse(`${PreviewProvider.scheme}://preview/Assistant_Proposed_Change_${previewIdCounter}.${originalUri.path.split('.').pop() || 'txt'}`);
-            
-            previewProvider.setContent(previewUri, newFullText);
-            activePreviews.add(previewUri.toString());
-
-            await vscode.commands.executeCommand(
-                'vscode.diff',
-                originalUri,
-                previewUri,
-                `Proposed Edit: ${originalUri.path.split('/').pop()} (Accept or Reject)`
-            );
-
-            const userChoice = await vscode.window.showInformationMessage(
-                "Accept Assistant Edit?",
-                "Accept",
-                "Reject"
-            );
-
-            const cleanupDiff = async () => {
-                if (activePreviews.has(previewUri.toString())) {
-                    previewProvider.deleteContent(previewUri);
-                    activePreviews.delete(previewUri.toString());
-
-                    const tabGroups = vscode.window.tabGroups;
-                    for (const group of tabGroups.all) {
-                        for (const tab of group.tabs) {
-                            if (tab.input instanceof vscode.TabInputTextDiff) {
-                                if (tab.input.modified.toString() === previewUri.toString()) {
-                                    await tabGroups.close(tab);
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-
-            if (userChoice === "Accept") {
-                if (!activePreviews.has(previewUri.toString())) {
-                    vscode.window.showErrorMessage("Diff was already closed. Cannot apply edit.");
+            if (originalDocument.getText() !== originalFullText) {
+                const overrideChoice = await vscode.window.showWarningMessage(
+                    'The file changed while this suggestion was open — apply anyway?',
+                    'Apply Anyway',
+                    'Cancel'
+                );
+                if (overrideChoice !== 'Apply Anyway') {
+                    await cleanupPreview();
                     return;
                 }
-                
-                // Fix 1a: Check if document was modified while the diff was open
-                const currentFullText = originalDocument.getText();
-                if (currentFullText !== originalFullText) {
-                    const overrideChoice = await vscode.window.showWarningMessage(
-                        "The file changed while this suggestion was open — apply anyway may overwrite your edits, or re-generate against the current file?",
-                        "Apply Anyway",
-                        "Cancel"
-                    );
-                    
-                    if (overrideChoice !== "Apply Anyway") {
-                        await cleanupDiff();
-                        return;
-                    }
-                }
-
-                await cleanupDiff();
-
-                const editWorkspace = new vscode.WorkspaceEdit();
-                if (targetSelection instanceof vscode.Selection && !targetSelection.isEmpty) {
-                    editWorkspace.replace(originalUri, targetSelection, fullResponse);
-                } else {
-                    editWorkspace.insert(originalUri, targetSelection as vscode.Position, fullResponse);
-                }
-                await vscode.workspace.applyEdit(editWorkspace);
-
-            } else if (userChoice === "Reject") {
-                await cleanupDiff();
             }
 
-        } catch (err: any) {
-            if (err.name === 'AbortError') {
-                // Silent catch for intentional aborts
-            } else if (err.cause && (err.cause.code === 'ECONNREFUSED' || err.cause.code === 'UND_ERR_CONNECT_TIMEOUT')) {
-                vscode.window.showErrorMessage("Assistant desktop app isn't running — open it from the tray.");
-            } else if (err.message && err.message.includes('fetch failed')) {
-                vscode.window.showErrorMessage("Assistant desktop app isn't running — open it from the tray.");
+            await cleanupPreview();
+            const editWorkspace = new vscode.WorkspaceEdit();
+            if (!selection.isEmpty) {
+                editWorkspace.replace(originalUri, selection, cleanedResponse);
             } else {
-                console.error(err);
-                vscode.window.showErrorMessage(`Assistant Error: ${err.message || 'Unknown error occurred.'}`);
+                editWorkspace.insert(originalUri, selection.active, cleanedResponse);
             }
-        } finally {
-            // Guaranteed cleanup
-            cleanupGeneration();
+            await vscode.workspace.applyEdit(editWorkspace);
+        } else {
+            await cleanupPreview();
         }
-    });
+    };
 
-    context.subscriptions.push(generateDisposable, cancelDisposable);
+    context.subscriptions.push(
+        vscode.commands.registerCommand('assistant.cancel', () => {
+            if (isGenerating && abortController) {
+                abortController.abort();
+                vscode.window.showInformationMessage('Assistant generation cancelled.');
+                cleanupGeneration();
+            }
+        }),
+        vscode.commands.registerCommand('assistant.generate', async () => {
+            const instruction = await vscode.window.showInputBox({
+                prompt: 'Enter any instruction for the Assistant',
+                placeHolder: 'e.g. Implement rate limiting, convert to async, fix edge cases...'
+            });
+            if (instruction?.trim()) {
+                await runWorkflow(instruction.trim(), 'edit');
+            }
+        }),
+        vscode.commands.registerCommand('assistant.explain', async () => {
+            await runWorkflow('Explain what this code does, its key logic, and any potential edge cases.', 'explain');
+        }),
+        vscode.commands.registerCommand('assistant.refactor', async () => {
+            await runWorkflow('Refactor this code to improve clarity, modularity, and performance while preserving behavior.', 'edit');
+        }),
+        vscode.commands.registerCommand('assistant.fixDiagnostics', async () => {
+            const editor = vscode.window.activeTextEditor;
+            if (!editor) {
+                vscode.window.showInformationMessage('Open a file first to fix diagnostics.');
+                return;
+            }
+            const diagnostics = vscode.languages.getDiagnostics(editor.document.uri)
+                .filter(d => editor.selection.isEmpty || editor.selection.intersection(d.range));
+            if (diagnostics.length === 0) {
+                vscode.window.showInformationMessage('No diagnostics/errors found in the target scope.');
+                return;
+            }
+            const summary = diagnostics
+                .slice(0, 15)
+                .map(d => `Line ${d.range.start.line + 1}: [${vscode.DiagnosticSeverity[d.severity]}] ${d.message}`)
+                .join('\n');
+            await runWorkflow(`Fix the following diagnostics:\n${summary}`, 'edit');
+        }),
+        vscode.commands.registerCommand('assistant.runPreset', async () => {
+            const config = vscode.workspace.getConfiguration('assistant');
+            const presets = config.get<CustomPromptPreset[]>('customPrompts', []);
+            if (presets.length === 0) {
+                vscode.window.showInformationMessage('No custom prompts configured in assistant.customPrompts.');
+                return;
+            }
+            const picked = await vscode.window.showQuickPick(
+                presets.map(p => ({ label: p.label, description: p.mode, preset: p })),
+                { placeHolder: 'Select a custom Assistant workflow' }
+            );
+            if (picked) {
+                await runWorkflow(picked.preset.instruction, picked.preset.mode);
+            }
+        })
+    );
 }
 
 export function deactivate() {}

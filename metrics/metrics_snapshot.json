@@ -1,0 +1,206 @@
+{
+  "generated_utc": "2026-12-02T07:49:08.900994+00:00",
+  "git": {
+    "commit_count": 1,
+    "latest_hash": "8c4ea91",
+    "latest_timestamp": "2026-07-23T13:43:16+05:30",
+    "span_start": "2026-07-23",
+    "span_end": "2026-07-23",
+    "working_tree_dirty_count": 74
+  },
+  "inventory": {
+    "rows": [
+      {
+        "group": "Python Core & UI (app.py, core/)",
+        "files": 4,
+        "total_lines": 286,
+        "non_empty_lines": 242
+      },
+      {
+        "group": "FORGE App Source (frontend/app/src)",
+        "files": 141,
+        "total_lines": 16490,
+        "non_empty_lines": 15014
+      },
+      {
+        "group": "FORGE Packages (frontend/app/packages)",
+        "files": 362,
+        "total_lines": 42354,
+        "non_empty_lines": 37860
+      },
+      {
+        "group": "FORGE Config & Migrations",
+        "files": 12,
+        "total_lines": 420,
+        "non_empty_lines": 406
+      },
+      {
+        "group": "VS Code Extension (vscode-extension/src)",
+        "files": 2,
+        "total_lines": 566,
+        "non_empty_lines": 512
+      },
+      {
+        "group": "Test Suites & Mocks (tests/)",
+        "files": 7,
+        "total_lines": 517,
+        "non_empty_lines": 465
+      },
+      {
+        "group": "Root Config & Docs",
+        "files": 4,
+        "total_lines": 81,
+        "non_empty_lines": 68
+      }
+    ],
+    "total_files": 532,
+    "total_lines": 60714,
+    "total_non_empty_lines": 54567,
+    "top_extensions": [
+      [
+        ".tsx",
+        25021
+      ],
+      [
+        ".ts",
+        19683
+      ],
+      [
+        ".css",
+        10705
+      ],
+      [
+        ".md",
+        3587
+      ],
+      [
+        ".json",
+        650
+      ],
+      [
+        ".txt",
+        439
+      ],
+      [
+        ".py",
+        348
+      ],
+      [
+        ".mjs",
+        274
+      ]
+    ]
+  },
+  "runtime": {
+    "python_packages": {
+      "dotenv": "Active",
+      "streamlit": "Active",
+      "langchain_core": "Active",
+      "langchain_google_genai": "Active",
+      "matplotlib": "Active",
+      "PIL": "Active"
+    },
+    "cli_tools": {
+      "bun": "1.4.4",
+      "node": "v24.13.1",
+      "python": "Python 3.13.9",
+      "git": "git version 2.53.0.windows.1"
+    }
+  },
+  "checks": {
+    "suites": [
+      {
+        "name": "FORGE Frontend (bun test tests/frontend)",
+        "passed": 13,
+        "failed": 0,
+        "expects": 54,
+        "duration_s": 0.1222,
+        "status": "PASS"
+      },
+      {
+        "name": "VS Code Extension (node --test tests/extension)",
+        "passed": 5,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 0.2488,
+        "status": "PASS"
+      },
+      {
+        "name": "FORGE Typecheck (tsc --noEmit)",
+        "passed": 1,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 5.7372,
+        "status": "PASS"
+      },
+      {
+        "name": "VS Code Ext Typecheck (tsc --noEmit)",
+        "passed": 1,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 2.0351,
+        "status": "PASS"
+      },
+      {
+        "name": "Python Syntax Check (py_compile)",
+        "passed": 4,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 0.0787,
+        "status": "PASS"
+      },
+      {
+        "name": "Python Unit Tests (unittest tests/python)",
+        "passed": 5,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 2.2986,
+        "status": "PASS"
+      }
+    ],
+    "total_js_tests_passed": 18,
+    "total_js_tests_failed": 0,
+    "bun_expects": 54
+  },
+  "benchmarks": {
+    "payload_parse_rows": 10000,
+    "payload_parse_duration_s": 0.0093,
+    "payload_parse_rows_per_sec": 1075361.3,
+    "latencies": [
+      {
+        "endpoint": "GET /api/tags",
+        "mean_ms": 15.03,
+        "p50_ms": 0.94,
+        "p95_ms": 174.69
+      },
+      {
+        "endpoint": "POST /api/chat",
+        "mean_ms": 5.24,
+        "p50_ms": 1.11,
+        "p95_ms": 22.02
+      },
+      {
+        "endpoint": "POST /generate",
+        "mean_ms": 0.65,
+        "p50_ms": 0.62,
+        "p95_ms": 1.17
+      },
+      {
+        "endpoint": "POST /chat/completions",
+        "mean_ms": 0.64,
+        "p50_ms": 0.64,
+        "p95_ms": 0.81
+      }
+    ]
+  },
+  "artifacts": {
+    "wrangler_present": true,
+    "migrations": [
+      "0001_init.sql"
+    ],
+    "client_file_count": 34,
+    "client_bytes": 1671919,
+    "server_bytes": 3342,
+    "vscode_ext_js_bytes": 18545
+  }
+}

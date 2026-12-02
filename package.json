@@ -1,0 +1,10 @@
+{
+  "name": "forge",
+  "private": true,
+  "scripts": {
+    "test:frontend": "bun test tests/frontend",
+    "test:extension": "node --test tests/extension/*.test.mjs",
+    "test:python": "python -m unittest discover -s tests/python -v",
+    "test": "bun run test:frontend && bun run test:extension"
+  }
+}

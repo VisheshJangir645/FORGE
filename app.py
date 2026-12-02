@@ -2,29 +2,20 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 
-# Ensure we load env variables before anything else
 load_dotenv()
 
-# We can safely import core components since agent.py will load dotenv as well,
-# but if agent.py raises an error on import due to missing GOOGLE_API_KEY, 
-# we need to catch it or handle it gracefully. 
-# However, agent.py currently raises ValueError on module load.
-# To handle this gracefully in Streamlit as requested:
-# "If the Google API key is missing from the environment, use st.warning or st.error to notify the user and halt processing gracefully."
-# We should check the key *before* importing agent, or wrap the import in a try-except block.
+APP_TITLE = os.environ.get("APP_TITLE", "FORGE")
+APP_ICON = os.environ.get("APP_ICON", "⚡")
 
-# Configure Streamlit page
 st.set_page_config(
-    page_title="Antigravity Code Terminal",
-    page_icon="⚡",
+    page_title=APP_TITLE,
+    page_icon=APP_ICON,
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# Custom Markdown Styling for "Zero-Gravity Code Terminal"
 st.markdown("""
 <style>
-    /* Sleek terminal-like styling */
     .stApp {
         background-color: #0d1117;
         color: #c9d1d9;
@@ -46,79 +37,109 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 1. Configuration & Key Check
 if not os.environ.get("GOOGLE_API_KEY"):
-    st.error("🚨 GOOGLE_API_KEY is missing from the environment. Please add it to your .env file and restart the application.")
+    st.error("GOOGLE_API_KEY is missing from the environment. Please add it to your .env file and restart the application.")
     st.stop()
 
-# Safe to import core components now that we've checked the API key
-from core.agent import get_agent_chain
-from core.memory import translate_streamlit_history
+from core.agent import (
+    DEFAULT_MODEL,
+    DEFAULT_TEMPERATURE,
+    TASK_PRESETS,
+    get_agent_chain,
+)
+from core.memory import translate_streamlit_history, trim_history
 
-# Initialize the LLM chain
-chain = get_agent_chain()
+DEFAULT_MODELS = [
+    m.strip()
+    for m in os.environ.get("AVAILABLE_MODELS", f"{DEFAULT_MODEL},gemini-2.5-flash,gemini-2.0-flash").split(",")
+    if m.strip()
+]
 
-# 2. Sidebar Conversation Controls
+# Sidebar Controls (all dynamic, zero hardcoded model/prompt/limits)
 with st.sidebar:
-    st.title("⚡ Antigravity Terminal")
+    st.title(f"{APP_ICON} {APP_TITLE}")
     st.markdown("---")
-    st.markdown("**Status:** Online")
-    st.markdown("**Engine:** Gemini 1.5 Pro")
-    
-    if st.button("🧹 Clear Conversation Memory", use_container_width=True):
-        if "messages" in st.session_state:
-            del st.session_state["messages"]
+
+    preset_names = list(TASK_PRESETS.keys()) + ["Custom"]
+    selected_preset = st.selectbox("Task Mode", preset_names, index=0)
+
+    if selected_preset == "Custom":
+        system_prompt = st.text_area(
+            "Custom System Instruction",
+            value=TASK_PRESETS["General Assistant"],
+            height=130,
+        )
+    else:
+        system_prompt = st.text_area(
+            "System Instruction",
+            value=TASK_PRESETS[selected_preset],
+            height=130,
+        )
+
+    model_choice = st.selectbox("Model", DEFAULT_MODELS + ["Custom..."], index=0)
+    if model_choice == "Custom...":
+        active_model = st.text_input("Custom Model ID", value=DEFAULT_MODEL)
+    else:
+        active_model = model_choice
+
+    temperature = st.slider("Temperature", min_value=0.0, max_value=2.0, value=DEFAULT_TEMPERATURE, step=0.05)
+    max_history_msgs = st.number_input(
+        "Max History Messages",
+        min_value=2,
+        max_value=200,
+        value=int(os.environ.get("MAX_HISTORY_MESSAGES", "40")),
+        step=2,
+    )
+    max_history_chars = st.number_input(
+        "Max History Characters",
+        min_value=2000,
+        max_value=500000,
+        value=int(os.environ.get("MAX_HISTORY_CHARS", "48000")),
+        step=2000,
+    )
+
+    if st.button("Clear Conversation Memory", use_container_width=True):
+        st.session_state["messages"] = []
         st.success("Memory wiped successfully.")
 
-# 3. Memory Initialization
+chain = get_agent_chain(
+    model=active_model,
+    temperature=temperature,
+    system_instruction=system_prompt,
+)
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Main Title
-st.title("💻 Zero-Gravity Code Terminal")
-st.markdown("Welcome to your local, zero-dependency AI code assistant. Enter your specification below.")
+st.title(APP_TITLE)
+st.markdown(f"Active engine: `{active_model}` | Mode: **{selected_preset}**")
 
-# 4. Chat Rendering Loop
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
-# 5. Execution Loop
-user_input = st.chat_input("Enter natural language specification or review request...")
+user_input = st.chat_input("Ask anything — code, debugging, refactoring, architecture, or general tasks...")
 
 if user_input:
-    # Append and render user message
     st.session_state.messages.append({"role": "user", "content": user_input})
     with st.chat_message("user"):
         st.markdown(user_input)
 
-    # Translate history for LangChain
-    # We slice out the last message because it's the current user_input, 
-    # but wait, the LCEL chain template uses MessagesPlaceholder(variable_name="chat_history")
-    # AND ("human", "{input}"). We must exclude the latest user message from the history block.
-    history_messages = st.session_state.messages[:-1]
-
-    # Truncate history to prevent exceeding token limits.
-    # Keep the most recent MAX_HISTORY_MESSAGES messages (default: 40, i.e. ~20 exchanges).
-    MAX_HISTORY_MESSAGES = 40
-    if len(history_messages) > MAX_HISTORY_MESSAGES:
-        history_messages = history_messages[-MAX_HISTORY_MESSAGES:]
-
+    history_messages = trim_history(
+        st.session_state.messages[:-1],
+        max_messages=int(max_history_msgs),
+        max_chars=int(max_history_chars),
+    )
     langchain_history = translate_streamlit_history(history_messages)
 
-    # Invoke chain and render AI response
     with st.chat_message("assistant"):
-        with st.spinner("Compiling logic..."):
-            try:
-                # Execute the chain
-                response = chain.invoke({
+        try:
+            response = st.write_stream(
+                chain.stream({
                     "chat_history": langchain_history,
                     "input": user_input
                 })
-                
-                st.markdown(response)
-                # Append assistant response to memory
-                st.session_state.messages.append({"role": "assistant", "content": response})
-                
-            except Exception as e:
-                st.error(f"Execution Error: {str(e)}")
+            )
+            st.session_state.messages.append({"role": "assistant", "content": response})
+        except Exception as e:
+            st.error(f"Execution Error: {str(e)}")

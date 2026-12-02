@@ -1,7 +1,7 @@
 {
-  "name": "code-assistant",
-  "displayName": "Code Assistant",
-  "description": "Companion extension for the Code Assistant background app",
+  "name": "forge",
+  "displayName": "FORGE",
+  "description": "FORGE — Dynamic, multi-provider AI coding assistant for VS Code",
   "version": "1.0.0",
   "publisher": "code-assistant-dev",
   "repository": {
@@ -16,6 +16,10 @@
   ],
   "activationEvents": [
     "onCommand:assistant.generate",
+    "onCommand:assistant.explain",
+    "onCommand:assistant.refactor",
+    "onCommand:assistant.fixDiagnostics",
+    "onCommand:assistant.runPreset",
     "onCommand:assistant.cancel"
   ],
   "main": "./out/extension.js",
@@ -23,23 +27,130 @@
     "configuration": {
       "title": "Code Assistant",
       "properties": {
+        "assistant.provider": {
+          "type": "string",
+          "enum": ["auto", "bridge", "ollama", "openai-compatible"],
+          "default": "auto",
+          "description": "Provider mode: 'auto' tries the local bridge first and falls back to Ollama; or pin to 'bridge', 'ollama', or 'openai-compatible'."
+        },
+        "assistant.bridgeHost": {
+          "type": "string",
+          "default": "http://127.0.0.1",
+          "description": "Host URL for the desktop bridge server."
+        },
         "assistant.serverPort": {
           "type": "number",
           "default": 4571,
-          "description": "Port number of the Code Assistant desktop background server."
+          "description": "Port number of the local bridge server (auto-discovered from ~/.code-assistant/server.json if unchanged)."
+        },
+        "assistant.ollamaBaseUrl": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "description": "Base URL for direct Ollama requests."
+        },
+        "assistant.apiBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Base URL for OpenAI-compatible APIs (e.g. http://localhost:1234/v1 or https://api.openai.com/v1)."
+        },
+        "assistant.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional API key for OpenAI-compatible endpoints."
+        },
+        "assistant.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model name override (leave empty to use bridge default or auto-discover from Ollama)."
+        },
+        "assistant.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "description": "Sampling temperature for generation."
+        },
+        "assistant.contextCharBudget": {
+          "type": "number",
+          "default": 12000,
+          "description": "Maximum characters of surrounding file context sent with each request."
+        },
+        "assistant.customPrompts": {
+          "type": "array",
+          "default": [
+            {
+              "label": "Write Unit Tests",
+              "instruction": "Write comprehensive unit tests for the selected code using the project's existing test framework.",
+              "mode": "edit"
+            },
+            {
+              "label": "Add Docstrings & Types",
+              "instruction": "Add clear docstrings/comments and strict type annotations without changing behavior.",
+              "mode": "edit"
+            },
+            {
+              "label": "Security & Performance Audit",
+              "instruction": "Audit the code for security vulnerabilities, edge cases, and performance bottlenecks.",
+              "mode": "explain"
+            }
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "instruction": { "type": "string" },
+              "mode": { "type": "string", "enum": ["edit", "explain"] }
+            },
+            "required": ["label", "instruction", "mode"]
+          },
+          "description": "Custom reusable workflows available via 'Assistant: Run Custom Prompt'."
         }
       }
     },
     "commands": [
       {
         "command": "assistant.generate",
-        "title": "Assistant: Generate Code"
+        "title": "Assistant: Generate / Edit Code"
+      },
+      {
+        "command": "assistant.explain",
+        "title": "Assistant: Explain Code"
+      },
+      {
+        "command": "assistant.refactor",
+        "title": "Assistant: Refactor Selection"
+      },
+      {
+        "command": "assistant.fixDiagnostics",
+        "title": "Assistant: Fix Errors & Warnings"
+      },
+      {
+        "command": "assistant.runPreset",
+        "title": "Assistant: Run Custom Prompt"
       },
       {
         "command": "assistant.cancel",
         "title": "Assistant: Cancel Generation"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "assistant.generate",
+          "group": "1_modification@100"
+        },
+        {
+          "command": "assistant.refactor",
+          "group": "1_modification@101"
+        },
+        {
+          "command": "assistant.fixDiagnostics",
+          "group": "1_modification@102"
+        },
+        {
+          "command": "assistant.explain",
+          "group": "1_modification@103"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "assistant.generate",

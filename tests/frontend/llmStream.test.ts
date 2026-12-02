@@ -1,0 +1,235 @@
+import { describe, expect, test } from 'bun:test';
+import http from 'node:http';
+import {
+  fetchAvailableModels,
+  getDefaultBaseUrl,
+  parseStreamPayload,
+  streamCompletion,
+} from '../../frontend/app/src/lib/llmStream';
+import type { ForgeSettings } from '../../frontend/app/src/types/forge';
+
+function makeSettings(overrides: Partial<ForgeSettings> = {}): ForgeSettings {
+  return {
+    provider: 'ollama',
+    baseUrl: 'http://127.0.0.1:11434',
+    apiKey: '',
+    model: 'llama3.1',
+    temperature: 0.2,
+    systemPrompt: '',
+    contextCharBudget: 16000,
+    userInitials: 'ME',
+    mcpProxyUrl: '',
+    ...overrides,
+  };
+}
+
+async function withServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+  fn: (baseUrl: string) => Promise<void>
+) {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  try {
+    await fn(`http://127.0.0.1:${addr.port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+describe('getDefaultBaseUrl', () => {
+  test('returns expected defaults for each provider', () => {
+    expect(getDefaultBaseUrl('ollama')).toBe('http://localhost:11434');
+    expect(getDefaultBaseUrl('openai-compatible')).toBe('http://localhost:1234/v1');
+    expect(getDefaultBaseUrl('gemini')).toBe('https://generativelanguage.googleapis.com/v1beta');
+  });
+});
+
+describe('parseStreamPayload', () => {
+  test('parses Ollama, Bridge, OpenAI SSE, Gemini SSE, and errors', () => {
+    expect(parseStreamPayload('{"message":{"content":"hello"}}')).toEqual({ chunk: 'hello' });
+    expect(parseStreamPayload('{"chunk":"abc"}')).toEqual({ chunk: 'abc' });
+    expect(parseStreamPayload('{"response":"resp"}')).toEqual({ chunk: 'resp' });
+    expect(parseStreamPayload('data: {"choices":[{"delta":{"content":"hi"}}]}')).toEqual({ chunk: 'hi' });
+    expect(
+      parseStreamPayload('data: {"candidates":[{"content":{"parts":[{"text":"gem"}]}}]}')
+    ).toEqual({ chunk: 'gem' });
+    expect(parseStreamPayload('data: [DONE]')).toBeNull();
+    expect(parseStreamPayload('')).toBeNull();
+    expect(parseStreamPayload('invalid-json')).toBeNull();
+    expect(parseStreamPayload('{"error":"bad request"}')).toEqual({ error: 'bad request' });
+    expect(parseStreamPayload('{"error":{"message":"rate limit"}}')).toEqual({ error: 'rate limit' });
+  });
+});
+
+describe('fetchAvailableModels', () => {
+  test('fetches models for ollama, openai-compatible, and gemini', async () => {
+    await withServer(
+      (req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (req.url === '/api/tags') {
+          res.end(JSON.stringify({ models: [{ name: 'qwen3-coder:30b' }, { name: 'llama3.1' }] }));
+        } else if (req.url === '/models' && req.headers.authorization === 'Bearer secret-key') {
+          res.end(JSON.stringify({ data: [{ id: 'gpt-4o-mini' }] }));
+        } else if (req.url?.startsWith('/models?key=gem-key')) {
+          res.end(
+            JSON.stringify({
+              models: [{ name: 'models/gemini-2.5-pro' }, { name: 'models/embedding-001' }],
+            })
+          );
+        } else {
+          res.writeHead(401);
+          res.end();
+        }
+      },
+      async (baseUrl) => {
+        expect(await fetchAvailableModels({ provider: 'ollama', baseUrl, apiKey: '' })).toEqual([
+          'qwen3-coder:30b',
+          'llama3.1',
+        ]);
+        expect(
+          await fetchAvailableModels({ provider: 'openai-compatible', baseUrl, apiKey: 'secret-key' })
+        ).toEqual(['gpt-4o-mini']);
+        expect(await fetchAvailableModels({ provider: 'gemini', baseUrl, apiKey: 'gem-key' })).toEqual([
+          'gemini-2.5-pro',
+        ]);
+      }
+    );
+  });
+});
+
+describe('streamCompletion', () => {
+  test('streams split NDJSON chunks and flushes trailing buffer for Ollama', async () => {
+    await withServer(
+      (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        res.write('{"message":{"content":"Hel');
+        setTimeout(() => {
+          res.write('lo"}}\n{"message":{"content":" 🚀"}}');
+          res.end();
+        }, 15);
+      },
+      async (baseUrl) => {
+        let out = '';
+        let firstToken = false;
+        let completed = false;
+        await streamCompletion(
+          [{ role: 'user', content: 'hi' }],
+          makeSettings({ provider: 'ollama', baseUrl }),
+          {
+            onFirstToken: () => { firstToken = true; },
+            onChunk: (c) => { out += c; },
+            onComplete: () => { completed = true; },
+            onError: (e) => { throw e; },
+          }
+        );
+        expect(firstToken).toBe(true);
+        expect(completed).toBe(true);
+        expect(out).toBe('Hello 🚀');
+      }
+    );
+  });
+
+  test('streams OpenAI SSE and Gemini SSE payloads with correct request bodies', async () => {
+    let seenOpenAiAuth = '';
+    let seenGeminiSystem = '';
+
+    await withServer(
+      async (req, res) => {
+        let body = '';
+        for await (const c of req) body += c;
+        const parsed = JSON.parse(body);
+
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        if (req.url === '/chat/completions') {
+          seenOpenAiAuth = String(req.headers.authorization || '');
+          res.write('data: {"choices":[{"delta":{"content":"open"}}]}\n');
+          res.write('data: {"choices":[{"delta":{"content":"ai"}}]}\n');
+          res.write('data: [DONE]\n');
+          res.end();
+        } else {
+          seenGeminiSystem = parsed.systemInstruction?.parts?.[0]?.text || '';
+          res.write('data: {"candidates":[{"content":{"parts":[{"text":"gem"}]}}]}\n');
+          res.end();
+        }
+      },
+      async (baseUrl) => {
+        let openAiOut = '';
+        await streamCompletion(
+          [{ role: 'user', content: 'hi' }],
+          makeSettings({ provider: 'openai-compatible', baseUrl, apiKey: 'k123' }),
+          {
+            onChunk: (c) => { openAiOut += c; },
+            onComplete: () => {},
+            onError: (e) => { throw e; },
+          }
+        );
+        expect(seenOpenAiAuth).toBe('Bearer k123');
+        expect(openAiOut).toBe('openai');
+
+        let gemOut = '';
+        await streamCompletion(
+          [
+            { role: 'system', content: 'be concise' },
+            { role: 'user', content: 'hi' },
+          ],
+          makeSettings({ provider: 'gemini', baseUrl, apiKey: 'g123', model: 'gemini-2.5-flash' }),
+          {
+            onChunk: (c) => { gemOut += c; },
+            onComplete: () => {},
+            onError: (e) => { throw e; },
+          }
+        );
+        expect(seenGeminiSystem).toBe('be concise');
+        expect(gemOut).toBe('gem');
+      }
+    );
+  });
+
+  test('handles mid-stream errors, HTTP errors, and abort', async () => {
+    await withServer(
+      (req, res) => {
+        if (req.url === '/api/chat') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.write('{"message":{"content":"partial"}}\n');
+          res.write('{"error":"model crashed"}\n');
+          res.end();
+        } else {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'model not found' }));
+        }
+      },
+      async (baseUrl) => {
+        let caught: Error | null = null;
+        let partial = '';
+        await streamCompletion(
+          [{ role: 'user', content: 'hi' }],
+          makeSettings({ provider: 'ollama', baseUrl }),
+          {
+            onChunk: (c) => { partial += c; },
+            onComplete: () => {},
+            onError: (e) => { caught = e; },
+          }
+        );
+        expect(partial).toBe('partial');
+        expect(caught?.message).toContain('model crashed');
+
+        const controller = new AbortController();
+        controller.abort();
+        let aborted = false;
+        await streamCompletion(
+          [{ role: 'user', content: 'hi' }],
+          makeSettings({ provider: 'ollama', baseUrl }),
+          {
+            onChunk: () => {},
+            onComplete: () => {},
+            onError: () => {},
+            onAbort: () => { aborted = true; },
+          },
+          controller.signal
+        );
+        expect(aborted).toBe(true);
+      }
+    );
+  });
+});
