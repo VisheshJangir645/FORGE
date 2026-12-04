@@ -16,11 +16,17 @@ export const DEFAULT_FORGE_SETTINGS: ForgeSettings = {
   contextCharBudget: 16000,
   userInitials: "ME",
   mcpProxyUrl: "",
+  bridgeToken: "",
+  approvalMode: "ask",
+  maxToolRounds: 25,
 };
 
 function getInitialDesktopMcpUrl(): string {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    return "http://127.0.0.1:4571";
+  if (typeof window !== "undefined") {
+    const injected = (window as { __FORGE_BRIDGE_URL__?: unknown }).__FORGE_BRIDGE_URL__;
+    if (typeof injected === "string" && injected.trim()) {
+      return injected.trim().replace(/\/+$/, "");
+    }
   }
   return "";
 }
@@ -58,6 +64,16 @@ export function useForgeSettings() {
             typeof parsed.contextCharBudget === "number" && parsed.contextCharBudget > 0
               ? parsed.contextCharBudget
               : DEFAULT_FORGE_SETTINGS.contextCharBudget,
+          approvalMode:
+            parsed.approvalMode === "ask" ||
+            parsed.approvalMode === "auto-edits" ||
+            parsed.approvalMode === "autonomous"
+              ? parsed.approvalMode
+              : DEFAULT_FORGE_SETTINGS.approvalMode,
+          maxToolRounds:
+            typeof parsed.maxToolRounds === "number" && !Number.isNaN(parsed.maxToolRounds)
+              ? Math.max(5, Math.min(50, Math.round(parsed.maxToolRounds)))
+              : DEFAULT_FORGE_SETTINGS.maxToolRounds,
         });
       } else if (sessionApiKey) {
         setSettings((prev) => ({ ...prev, apiKey: sessionApiKey }));
@@ -110,11 +126,7 @@ export function useForgeSettings() {
         [prev.provider]: prev.model,
       };
       const remembered = savedModels[provider];
-      let nextModel = remembered ?? "";
-      if (!nextModel) {
-        if (provider === "gemini") nextModel = "gemini-2.5-flash";
-        else if (provider === "ollama") nextModel = "llama3.1";
-      }
+      const nextModel = remembered ?? "";
       return {
         ...prev,
         provider,

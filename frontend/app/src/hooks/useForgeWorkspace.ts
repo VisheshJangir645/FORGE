@@ -20,6 +20,56 @@ function isLikelyText(name: string): boolean {
   );
 }
 
+export interface DisplayedWorkspace {
+  name: string;
+  filesCount: number;
+  files: WorkspaceFile[];
+  stats: { filesCount: number; tokensLabel: string };
+}
+
+export function resolveDisplayedWorkspace(params: {
+  workspaceMode: "browser" | "bridge";
+  bridgeRoot: string;
+  bridgeFilesMeta: Array<{ path: string; size: number }>;
+  browserWorkspaceName: string;
+  browserFiles: WorkspaceFile[];
+  browserStats: { filesCount: number; tokensLabel: string };
+}): DisplayedWorkspace {
+  const {
+    workspaceMode,
+    bridgeRoot,
+    bridgeFilesMeta,
+    browserWorkspaceName,
+    browserFiles,
+    browserStats,
+  } = params;
+
+  if (workspaceMode === "bridge") {
+    const trimmedRoot = bridgeRoot.trim().replace(/[\\/]+$/, "");
+    const rootSegments = trimmedRoot ? trimmedRoot.split(/[\\/]/).filter(Boolean) : [];
+    const name = rootSegments[rootSegments.length - 1] || trimmedRoot || "No folder loaded";
+    const files: WorkspaceFile[] = bridgeFilesMeta.map((f) => ({
+      path: f.path,
+      name: f.path.split(/[\\/]/).pop() || f.path,
+      content: "",
+      size: f.size,
+    }));
+    return {
+      name,
+      filesCount: files.length,
+      files,
+      stats: { filesCount: files.length, tokensLabel: "on-disk" },
+    };
+  }
+
+  return {
+    name: browserWorkspaceName,
+    filesCount: browserFiles.length,
+    files: browserFiles,
+    stats: browserStats,
+  };
+}
+
 export function buildWorkspaceContext(
   files: WorkspaceFile[],
   includedPaths: Set<string>,

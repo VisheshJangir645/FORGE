@@ -14,6 +14,7 @@ interface Props {
   onSelectConversation: (id: string) => void;
   onOpenSettings: () => void;
   onOpenFolder: () => void;
+  onToggleInspector?: () => void;
 }
 
 export const CommandPalette: React.FC<Props> = ({
@@ -28,6 +29,7 @@ export const CommandPalette: React.FC<Props> = ({
   onSelectConversation,
   onOpenSettings,
   onOpenFolder,
+  onToggleInspector,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -79,6 +81,16 @@ export const CommandPalette: React.FC<Props> = ({
               >
                 Open Settings
               </Command.Item>
+              {onToggleInspector && (
+                <Command.Item
+                  onSelect={() => {
+                    onToggleInspector();
+                    onClose();
+                  }}
+                >
+                  Toggle Project Scope Inspector
+                </Command.Item>
+              )}
             </Command.Group>
 
             {agents.length > 0 && (

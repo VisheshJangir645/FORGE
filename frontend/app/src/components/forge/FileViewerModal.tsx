@@ -1,6 +1,37 @@
 import React, { useEffect, useState } from "react";
+import { Highlight, themes, type Language } from "prism-react-renderer";
 import type { WorkspaceFile } from "../../types/forge";
 import { ForgeIcon } from "./ForgeIcon";
+
+const FORGE_VIEWER_THEME = {
+  ...themes.vsDark,
+  plain: {
+    color: "#d7dfdc",
+    backgroundColor: "transparent",
+  },
+};
+
+function detectLanguage(path: string): Language {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, Language> = {
+    ts: "typescript",
+    tsx: "tsx",
+    js: "javascript",
+    jsx: "jsx",
+    mjs: "javascript",
+    py: "python",
+    rs: "rust",
+    json: "json",
+    css: "css",
+    html: "markup",
+    md: "markdown",
+    yml: "yaml",
+    yaml: "yaml",
+    sh: "bash",
+    sql: "sql",
+  };
+  return map[ext] || "typescript";
+}
 
 interface Props {
   file: WorkspaceFile | null;
@@ -73,14 +104,29 @@ export const FileViewerModal: React.FC<Props> = ({ file, onClose, onAskAboutFile
           </div>
         </div>
         <div className="modal-body">
-          <div className="file-viewer-scroll">
-            {lines.map((line, idx) => (
-              <div className="fv-line" key={idx}>
-                <span className="fv-num">{idx + 1}</span>
-                <span className="fv-text">{line || " "}</span>
+          <Highlight
+            theme={FORGE_VIEWER_THEME}
+            code={file.content}
+            language={detectLanguage(file.path)}
+          >
+            {({ tokens, getLineProps, getTokenProps }) => (
+              <div className="file-viewer-scroll">
+                {tokens.map((line, idx) => {
+                  const lineProps = getLineProps({ line });
+                  return (
+                    <div key={idx} {...lineProps} className="fv-line">
+                      <span className="fv-num">{idx + 1}</span>
+                      <span className="fv-text">
+                        {line.map((token, key) => (
+                          <span key={key} {...getTokenProps({ token })} />
+                        ))}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            )}
+          </Highlight>
         </div>
       </div>
     </div>

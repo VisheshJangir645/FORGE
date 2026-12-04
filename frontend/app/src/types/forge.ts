@@ -1,5 +1,11 @@
 export type ProviderType = "ollama" | "openai-compatible" | "gemini";
 
+export type ApprovalMode = "ask" | "auto-edits" | "autonomous";
+
+export type WorkspaceMode = "browser" | "bridge";
+
+export type ToolRisk = "read" | "write" | "exec";
+
 export type NavSection = "Chat" | "Sub-agents" | "MCP Servers" | "Projects" | "Models" | "History";
 
 export interface ForgeSettings {
@@ -13,14 +19,32 @@ export interface ForgeSettings {
   contextCharBudget: number;
   userInitials: string;
   mcpProxyUrl: string;
+  bridgeToken?: string;
+  approvalMode: ApprovalMode;
+  maxToolRounds: number;
+  ollamaTargetUrl?: string;
   providerModels?: Partial<Record<ProviderType, string>>;
 }
 
 export interface ToolTraceEntry {
+  id?: string;
   name: string;
   args: Record<string, unknown>;
-  status: "ok" | "error";
+  status: "running" | "ok" | "error" | "rejected";
   summary: string;
+}
+
+export interface PendingApprovalRequest {
+  id: string;
+  toolName: string;
+  risk: ToolRisk;
+  args: Record<string, unknown>;
+  cwd?: string;
+  command?: string;
+  filePath?: string;
+  beforeContent?: string;
+  afterContent?: string;
+  sessionPrefixCandidate?: string;
 }
 
 export interface ChatMessage {

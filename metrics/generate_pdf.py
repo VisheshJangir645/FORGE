@@ -134,13 +134,21 @@ def build_pdf(snapshot: dict):
         ax.text(8, 119.8, f"Commit Span: {git['span_start']} -> {git['span_end']}", fontsize=7.0, color=SLATE_SUB)
 
         # 6 KPI Cards (2 rows x 3 cols)
+        bun_passed = chk.get(
+            "bun_passed",
+            sum(s["passed"] for s in chk["suites"] if "bun" in s["name"].lower()),
+        )
+        node_passed = chk.get(
+            "node_passed",
+            sum(s["passed"] for s in chk["suites"] if "node" in s["name"].lower()),
+        )
         kpis = [
             ("GIT HISTORY", f"{git['commit_count']} Commit(s)", f"Latest: {git['latest_hash']}"),
             ("TRACKED CODEBASE", f"{inv['total_lines']:,} Lines", f"Across {inv['total_files']} source, test & doc files"),
             (
                 "AUTOMATED JS/TS TESTS",
                 f"{chk['total_js_tests_passed']} / {chk['total_js_tests_passed'] + chk['total_js_tests_failed']} Passed",
-                f"13 Bun ({chk['bun_expects']} expects) + 5 Node",
+                f"{bun_passed} Bun ({chk['bun_expects']} expects) + {node_passed} Node",
             ),
             (
                 "TYPECHECK & BUILD",
@@ -158,25 +166,25 @@ def build_pdf(snapshot: dict):
             col = idx % 3
             row = idx // 3
             kx = 5 + col * 30.8
-            ky = 104 - row * 12.2
-            draw_card(ax, kx, ky, 28.4, 10.2, top_accent=BLUE)
-            ax.text(kx + 1.5, ky + 7.8, label, fontsize=6.4, fontweight="bold", color=MUTED)
-            ax.text(kx + 1.5, ky + 4.3, val, fontsize=11.0, fontweight="bold", color=TEXT)
-            ax.text(kx + 1.5, ky + 1.6, sub, fontsize=6.4, color=MUTED)
+            ky = 104 - row * 11.8
+            draw_card(ax, kx, ky, 28.4, 9.8, top_accent=BLUE)
+            ax.text(kx + 1.5, ky + 7.5, label, fontsize=6.4, fontweight="bold", color=MUTED)
+            ax.text(kx + 1.5, ky + 4.1, val, fontsize=11.0, fontweight="bold", color=TEXT)
+            ax.text(kx + 1.5, ky + 1.5, sub, fontsize=6.4, color=MUTED)
 
         # Section 1: Codebase Inventory
-        ax.text(5, 86.5, "1. Codebase Inventory & Runtime Dependencies", fontsize=10.5, fontweight="bold", color=TEXT)
+        ax.text(5, 87.2, "1. Codebase Inventory & Runtime Dependencies", fontsize=10.2, fontweight="bold", color=TEXT)
         inv_rows = [
             [r["group"], r["files"], f"{r['total_lines']:,}", f"{r['non_empty_lines']:,}"]
             for r in inv["rows"]
         ]
         inv_rows.append(["Total Codebase", inv["total_files"], f"{inv['total_lines']:,}", f"{inv['total_non_empty_lines']:,}"])
-        cy = draw_table(ax, 5, 84.5, [46, 12, 16, 16], ["Directory / Group", "Files", "Total Lines", "Non-Empty"], inv_rows, row_h=3.8)
+        cy = draw_table(ax, 5, 85.4, [46, 12, 16, 16], ["Directory / Group", "Files", "Total Lines", "Non-Empty"], inv_rows, row_h=3.1, font_size=6.6)
 
         # Runtime Package Pills
-        ax.text(5, cy - 3.5, "Runtime Package & CLI Availability (Actual Environment)", fontsize=8.0, fontweight="bold", color=TEXT)
+        ax.text(5, cy - 2.8, "Runtime Package & CLI Availability (Actual Environment)", fontsize=7.8, fontweight="bold", color=TEXT)
         px = 5.0
-        py = cy - 7.8
+        py = cy - 6.6
         all_pills = [(f"{k}: {v}", v == "Active") for k, v in rt["python_packages"].items()] + [
             (f"{k}: {v}", v != "Not Installed") for k, v in rt["cli_tools"].items()
         ]
@@ -184,18 +192,18 @@ def build_pdf(snapshot: dict):
             w = max(7.5, len(label) * 0.85 + 2.2)
             if px + w > 95:
                 px = 5.0
-                py -= 3.8
-            draw_pill(ax, px, py, label, GREEN_BG if ok else "#f1f5f9", GREEN_TXT if ok else MUTED, fontsize=6.2)
-            px += w + 1.2
+                py -= 3.3
+            draw_pill(ax, px, py, label, GREEN_BG if ok else "#f1f5f9", GREEN_TXT if ok else MUTED, fontsize=6.0)
+            px += w + 1.1
 
         # Section 2: Test Suites & Static Checks
-        sy = py - 5.0
-        ax.text(5, sy, "2. Test Suites, Static Checks & Build Verification", fontsize=10.5, fontweight="bold", color=TEXT)
+        sy = py - 4.0
+        ax.text(5, sy, "2. Test Suites, Static Checks & Build Verification", fontsize=10.2, fontweight="bold", color=TEXT)
         suite_rows = [
             [s["name"], s["passed"], s["failed"], f"{s['duration_s']:.3f} s", s["status"]]
             for s in chk["suites"]
         ]
-        draw_table(ax, 5, sy - 2.0, [48, 9, 9, 11, 13], ["Suite / Check", "Pass", "Fail", "Duration", "Status"], suite_rows, row_h=3.9)
+        draw_table(ax, 5, sy - 1.8, [48, 9, 9, 11, 13], ["Suite / Check", "Pass", "Fail", "Duration", "Status"], suite_rows, row_h=2.85, font_size=6.3)
 
         pdf.savefig(fig)
         plt.close(fig)
@@ -220,13 +228,20 @@ def build_pdf(snapshot: dict):
             y_bar -= 3.5
 
         # Section 3: Algorithmic & Streaming Pipeline Accuracy
+        py_unit_suite = next((s for s in chk["suites"] if "Python Unit Tests" in s["name"]), None)
+        py_unit_ok = py_unit_suite is not None and py_unit_suite["status"] == "PASS"
+        py_unit_bullet = (
+            f"• Unit Tests: {py_unit_suite['passed']} tests passing (unittest)"
+            if py_unit_ok
+            else "• Unit Tests: blocked (missing langchain_core)"
+        )
         ax.text(5, y_bar - 4.0, "3. Streaming, Context & Pipeline Accuracy (Verified by Tests)", fontsize=10.5, fontweight="bold", color=TEXT)
         cards = [
             (
-                "Multi-Provider Stream Parser (llmStream.ts)",
+                "Multi-Provider Stream Parser (shared/streamParser.mjs)",
                 [
                     "• Providers: Ollama, OpenAI-Compat, Gemini, Bridge",
-                    "• Format Match: 10/10 payload shapes (100%)",
+                    "• Format Match: 10/10 payload shapes + native tool calls",
                     "• Split-Chunk & UTF-8 Flush: Verified over HTTP",
                     "• Mid-Stream Error & Abort: Verified (onError / onAbort)",
                 ],
@@ -255,7 +270,7 @@ def build_pdf(snapshot: dict):
                     "• Dynamic Chain Factory: @lru_cache(maxsize=16)",
                     "• Task Presets: 5 configurable modes + Custom",
                     "• History Budget: max_messages=40, max_chars=48,000",
-                    "• Unit Tests: 5 tests defined (blocked on langchain_core)",
+                    py_unit_bullet,
                 ],
             ),
         ]
@@ -292,8 +307,8 @@ def build_pdf(snapshot: dict):
         # ── PAGE 3: Honesty Audit, Parameters, Libraries, Reproduction ──
         fig, ax = new_page()
         ax.text(5, 134, "5. Honesty Audit: Documentation vs. Reality", fontsize=10.5, fontweight="bold", color=TEXT)
-        py_unit_suite = next((s for s in chk["suites"] if "Python Unit Tests" in s["name"]), None)
-        py_unit_ok = py_unit_suite is not None and py_unit_suite["status"] == "PASS"
+        ext_suite = next((s for s in chk["suites"] if "VS Code Extension" in s["name"]), None)
+        ext_count = ext_suite["passed"] if ext_suite else 0
         py_audit_detail = (
             f"py_compile + {py_unit_suite['passed']} Python unit tests passing"
             if py_unit_ok
@@ -301,8 +316,8 @@ def build_pdf(snapshot: dict):
         )
         audit_rows = [
             ["Multi-provider streaming (Ollama / OpenAI / Gemini)", "Verified via unit + HTTP tests in tests/frontend/llmStream.test.ts", "VERIFIED"],
-            ["VS Code extension auto-discovery & Ollama fallback", "Verified in extension.ts + 5 Node streamParser tests passing", "VERIFIED"],
-            ["FORGE TanStack Start SSR + Cloudflare Workers build", "dist/client (34 files) & dist/server/server.js built; db=false", "VERIFIED"],
+            ["VS Code extension auto-discovery & Ollama fallback", f"Verified in extension.ts + {ext_count} Node streamParser tests passing", "VERIFIED"],
+            ["FORGE TanStack Start SSR + Cloudflare Workers build", f"dist/client ({art['client_file_count']} files) & dist/server/server.js built; db=false", "VERIFIED"],
             ["Python LangChain/Gemini backend (app.py, core/)", py_audit_detail, "VERIFIED" if py_unit_ok else "BLOCKED"],
         ]
         cy = draw_table(ax, 5, 131.5, [35, 42, 13], ["Claim / Feature", "Actual Verified State", "Status"], audit_rows, row_h=4.6, font_size=6.7)
@@ -340,9 +355,9 @@ def build_pdf(snapshot: dict):
         draw_card(ax, 5, ry - 22.0, 90, 19.5, facecolor="#f8fafc")
         steps = [
             "1. Re-collect all live metrics & benchmarks:  python metrics/collect_metrics.py  (writes metrics/metrics_snapshot.json)",
-            "2. Regenerate this PDF report:  python metrics/generate_pdf.py  (renders metrics/Code_Assistant_Metrics_Report.pdf)",
+            "2. Regenerate this PDF report:  python metrics/generate_pdf.py  (renders metrics/FORGE_Metrics_Report.pdf)",
             "3. Run proof tests verifying every metric:  python -m unittest discover -s metrics/tests -v",
-            "4. Run all JS/TS test suites:  bun run test  (runs 13 Bun frontend tests + 5 Node extension tests)",
+            f"4. Run all JS/TS test suites:  bun run test  ({chk['total_js_tests_passed']} tests across frontend, integration, extension, bridge)",
             "5. Run Python core tests (with requirements.txt installed):  python -m unittest discover -s tests/python -v",
         ]
         sy = ry - 6.0

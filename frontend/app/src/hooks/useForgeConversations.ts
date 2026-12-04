@@ -134,6 +134,26 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
     setActiveId(fresh.id);
   }, [defaultModel, defaultAgent]);
 
+  const forkConversation = useCallback((sourceId: string, upToIndex: number) => {
+    const forkedId = makeId();
+    setConversations((prev) => {
+      const source = prev[sourceId];
+      if (!source) return prev;
+      const forked = {
+        ...source,
+        id: forkedId,
+        title: source.title.endsWith("(fork)") ? source.title : `${source.title} (fork)`,
+        messages: source.messages.slice(0, upToIndex + 1),
+        updatedAt: Date.now(),
+      };
+      const next = { ...prev, [forkedId]: forked };
+      persistConversations(next);
+      return next;
+    });
+    setActiveId(forkedId);
+    return forkedId;
+  }, []);
+
   return {
     conversations,
     activeId,
@@ -142,6 +162,7 @@ export function useForgeConversations(defaultModel: string, defaultAgent: string
     updateMessages,
     deleteConversation,
     clearAllConversations,
+    forkConversation,
     hydrated,
   };
 }

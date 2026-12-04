@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { buildWorkspaceContext } from '../../frontend/app/src/hooks/useForgeWorkspace';
+import {
+  buildWorkspaceContext,
+  resolveDisplayedWorkspace,
+} from '../../frontend/app/src/hooks/useForgeWorkspace';
 import type { WorkspaceFile } from '../../frontend/app/src/types/forge';
 
 const sampleFiles: WorkspaceFile[] = [
@@ -26,5 +29,41 @@ describe('buildWorkspaceContext', () => {
 
   test('returns empty string when no files are selected or pinned', () => {
     expect(buildWorkspaceContext(sampleFiles, new Set(), null, 5000)).toBe('');
+  });
+});
+
+describe('resolveDisplayedWorkspace', () => {
+  test('derives sidebar, inspector, and footer counts from bridge root and files in bridge mode', () => {
+    const displayed = resolveDisplayedWorkspace({
+      workspaceMode: 'bridge',
+      bridgeRoot: 'D:\\projects\\demo-app\\',
+      bridgeFilesMeta: [{ path: 'src/index.ts', size: 120 }],
+      browserWorkspaceName: 'No folder loaded',
+      browserFiles: [],
+      browserStats: { filesCount: 0, tokensLabel: '0' },
+    });
+
+    expect(displayed.name).toBe('demo-app');
+    expect(displayed.filesCount).toBe(1);
+    expect(displayed.files).toEqual([
+      { path: 'src/index.ts', name: 'index.ts', content: '', size: 120 },
+    ]);
+    expect(displayed.stats).toEqual({ filesCount: 1, tokensLabel: 'on-disk' });
+  });
+
+  test('uses browser workspace state in browser mode', () => {
+    const displayed = resolveDisplayedWorkspace({
+      workspaceMode: 'browser',
+      bridgeRoot: '',
+      bridgeFilesMeta: [],
+      browserWorkspaceName: 'local-folder',
+      browserFiles: sampleFiles,
+      browserStats: { filesCount: 3, tokensLabel: '780' },
+    });
+
+    expect(displayed.name).toBe('local-folder');
+    expect(displayed.filesCount).toBe(3);
+    expect(displayed.files).toBe(sampleFiles);
+    expect(displayed.stats).toEqual({ filesCount: 3, tokensLabel: '780' });
   });
 });

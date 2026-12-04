@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -45,26 +46,37 @@ class TestMetricsProof(unittest.TestCase):
 
     def test_js_ts_tests_and_typechecks_match_live_runs(self):
         chk = self.snapshot["checks"]
-        self.assertGreaterEqual(chk["total_js_tests_passed"], 18)
+        self.assertGreaterEqual(chk["total_js_tests_passed"], 50)
         self.assertEqual(chk["total_js_tests_failed"], 0)
 
-        bun_res = subprocess.run(
-            ["bun", "test", "tests/frontend"],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            shell=(os.name == "nt"),
-        )
-        self.assertEqual(bun_res.returncode, 0)
+        live_total = 0
+        for suite_dir in ("tests/frontend", "tests/integration"):
+            bun_res = subprocess.run(
+                ["bun", "test", suite_dir],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                shell=(os.name == "nt"),
+            )
+            self.assertEqual(bun_res.returncode, 0, bun_res.stderr)
+            m = re.search(r"(\d+)\s+pass", bun_res.stdout + "\n" + bun_res.stderr)
+            self.assertIsNotNone(m)
+            live_total += int(m.group(1))
 
-        node_res = subprocess.run(
-            ["node", "--test", "tests/extension/streamParser.test.mjs"],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            shell=(os.name == "nt"),
-        )
-        self.assertEqual(node_res.returncode, 0)
+        for node_glob in ("tests/extension/*.test.mjs", "tests/bridge/*.test.mjs"):
+            node_res = subprocess.run(
+                ["node", "--test", node_glob],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                shell=(os.name == "nt"),
+            )
+            self.assertEqual(node_res.returncode, 0, node_res.stderr)
+            m = re.search(r"pass\s+(\d+)", node_res.stdout + "\n" + node_res.stderr)
+            self.assertIsNotNone(m)
+            live_total += int(m.group(1))
+
+        self.assertEqual(chk["total_js_tests_passed"], live_total)
 
     def test_benchmarks_and_artifacts_are_valid(self):
         bench = self.snapshot["benchmarks"]
@@ -87,6 +99,7 @@ class TestMetricsProof(unittest.TestCase):
         data = PDF_PATH.read_bytes()
         self.assertGreater(len(data), 5000)
         self.assertTrue(data.startswith(b"%PDF-"))
+        self.assertGreaterEqual(PDF_PATH.stat().st_mtime + 1.0, SNAPSHOT_PATH.stat().st_mtime)
 
 
 if __name__ == "__main__":

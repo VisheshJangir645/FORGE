@@ -4,7 +4,11 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createBridgeServer } from "../../bridge/server.mjs";
+import {
+  buildOllamaCandidates,
+  createBridgeServer,
+  normalizeOllamaUrl,
+} from "../../bridge/server.mjs";
 
 test("bridge server exposes /health, /mcp/tools, /mcp/call, and streams /generate", async () => {
   // Mock upstream Ollama server
@@ -199,6 +203,286 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
   } finally {
     await bridge.stop();
     await fs.promises.rm(tmpWorkspace, { recursive: true, force: true });
+    await fs.promises.rm(tmpStateDir, { recursive: true, force: true });
+  }
+});
+
+test("normalizeOllamaUrl and buildOllamaCandidates handle OLLAMA_HOST formats and common ports", () => {
+  assert.equal(normalizeOllamaUrl("0.0.0.0:11434"), "http://127.0.0.1:11434");
+  assert.equal(normalizeOllamaUrl("192.168.1.50:11435/"), "http://192.168.1.50:11435");
+  assert.equal(normalizeOllamaUrl("https://ollama.internal/"), "https://ollama.internal");
+  assert.equal(normalizeOllamaUrl(""), "");
+
+  const candidates = buildOllamaCandidates({
+    overrideUrl: "192.168.1.50:11435",
+    configuredUrl: "http://localhost:11434",
+    includeCommonPorts: true,
+  });
+  assert.equal(candidates[0], "http://192.168.1.50:11435");
+  assert.ok(candidates.includes("http://127.0.0.1:11434"));
+  assert.ok(candidates.includes("http://127.0.0.1:11435"));
+  assert.ok(candidates.includes("http://127.0.0.1:11436"));
+});
+
+test("bridge /api/ollama/discover resolves dynamic Ollama target and honors X-Ollama-Url", async () => {
+  const mockDefault = http.createServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "default-model" }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const mockCustom = http.createServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "custom-lan-model" }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockDefault.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => mockCustom.listen(0, "127.0.0.1", resolve));
+  const defaultUrl = `http://127.0.0.1:${mockDefault.address().port}`;
+  const customUrl = `http://127.0.0.1:${mockCustom.address().port}`;
+  const tmpStateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "ca-bridge-discover-"));
+
+  const bridge = createBridgeServer({
+    port: 0,
+    provider: "ollama",
+    ollamaBaseUrl: defaultUrl,
+    workspaceRoot: process.cwd(),
+    stateDir: tmpStateDir,
+  });
+
+  try {
+    const { port } = await bridge.start();
+    const discoverDefault = await fetch(`http://127.0.0.1:${port}/api/ollama/discover`).then((r) =>
+      r.json(),
+    );
+    assert.equal(discoverDefault.ok, true);
+    assert.equal(discoverDefault.ollamaUrl, defaultUrl);
+    assert.equal(discoverDefault.models[0].name, "default-model");
+
+    const discoverOverride = await fetch(`http://127.0.0.1:${port}/api/ollama/discover`, {
+      headers: { "X-Ollama-Url": customUrl },
+    }).then((r) => r.json());
+    assert.equal(discoverOverride.ok, true);
+    assert.equal(discoverOverride.ollamaUrl, customUrl);
+    assert.equal(discoverOverride.models[0].name, "custom-lan-model");
+  } finally {
+    await bridge.stop();
+    await fs.promises.rm(tmpStateDir, { recursive: true, force: true });
+    await new Promise((resolve) => mockDefault.close(resolve));
+    await new Promise((resolve) => mockCustom.close(resolve));
+  }
+});
+
+test("bridge enforces CORS origin allowlist, X-Forge-Token, workspace switching, and builder tools", async () => {
+  const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "ca-builder-"));
+  const subWorkspace = path.join(tmpRoot, "new-project");
+  const tmpStateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "ca-builder-state-"));
+
+  const bridge = createBridgeServer({
+    port: 0,
+    workspaceRoot: tmpRoot,
+    stateDir: tmpStateDir,
+    requireAuthToken: true,
+    authToken: "secret-forge-token",
+  });
+
+  try {
+    const { port } = await bridge.start();
+    const base = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      "Content-Type": "application/json",
+      "X-Forge-Token": "secret-forge-token",
+    };
+
+    // 1. Disallowed Origin rejected with 403
+    const badOrigin = await fetch(`${base}/health`, {
+      headers: { Origin: "https://evil.example.com" },
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // 2. Missing X-Forge-Token rejected with 401 on mutating/MCP endpoints
+    const unauth = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    assert.equal(unauth.status, 401);
+
+    // 3. Reject filesystem root on POST /workspace/root
+    const rootReject = await fetch(`${base}/workspace/root`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ path: path.parse(tmpRoot).root }),
+    });
+    assert.equal(rootReject.status, 400);
+
+    // 4. Switch workspace root with createIfMissing
+    const switchRes = await fetch(`${base}/workspace/root`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ path: subWorkspace, createIfMissing: true }),
+    });
+    assert.equal(switchRes.status, 200);
+    const switchData = await switchRes.json();
+    assert.equal(
+      switchData.root.toLowerCase(),
+      (await fs.promises.realpath(subWorkspace)).toLowerCase(),
+    );
+
+    const callTool = async (name, args, signal) => {
+      const res = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+        signal,
+      }).then((r) => r.json());
+      return res.result;
+    };
+
+    // 5. write_workspace_file + CRLF edit_workspace_file + search + delete
+    const writeRes = await callTool("write_workspace_file", {
+      path: "src/app.js",
+      content: "const a = 1;\r\nconst b = 2;\r\n",
+    });
+    assert.equal(writeRes.isError, false);
+
+    const previewRes = await callTool("edit_workspace_file", {
+      path: "src/app.js",
+      target: "const b = 2;",
+      replacement: "const b = 42;",
+      preview: true,
+    });
+    assert.equal(previewRes.isError, false);
+    const previewJson = JSON.parse(previewRes.content[0].text);
+    assert.equal(previewJson.preview, true);
+    assert.ok(previewJson.after.includes("const b = 42;\r\n"));
+
+    const editRes = await callTool("edit_workspace_file", {
+      path: "src/app.js",
+      target: "const b = 2;",
+      replacement: "const b = 42;",
+    });
+    assert.equal(editRes.isError, false);
+    const diskContent = await fs.promises.readFile(path.join(subWorkspace, "src/app.js"), "utf-8");
+    assert.equal(diskContent, "const a = 1;\r\nconst b = 42;\r\n");
+
+    const searchRes = await callTool("search_workspace_files", { query: "b = 42", glob: "*.js" });
+    assert.equal(searchRes.isError, false);
+    assert.ok(searchRes.content[0].text.includes("src/app.js:2:"));
+
+    // 6. GET /workspace/files and GET /workspace/file
+    const filesList = await fetch(`${base}/workspace/files`).then((r) => r.json());
+    assert.ok(filesList.files.some((f) => f.path === "src/app.js"));
+    const fileRead = await fetch(`${base}/workspace/file?path=${encodeURIComponent("src/app.js")}`).then((r) =>
+      r.json(),
+    );
+    assert.equal(fileRead.content, "const a = 1;\r\nconst b = 42;\r\n");
+
+    // 7. run_workspace_command
+    const cmdRes = await callTool("run_workspace_command", {
+      command: `${JSON.stringify(process.execPath)} -e "console.log(42)"`,
+    });
+    assert.equal(cmdRes.isError, false);
+    const cmdJson = JSON.parse(cmdRes.content[0].text);
+    assert.equal(cmdJson.exitCode, 0);
+    assert.ok(cmdJson.stdout.includes("42"));
+
+    // 8. edit_workspace_file error cases (0 matches, >1 ambiguous matches) and replaceAll
+    const missingEdit = await callTool("edit_workspace_file", {
+      path: "src/app.js",
+      target: "nonexistent_symbol",
+      replacement: "x",
+    });
+    assert.equal(missingEdit.isError, true);
+
+    await callTool("write_workspace_file", {
+      path: "src/dup.js",
+      content: "const x = 1;\nconst x = 1;\n",
+    });
+    const ambigEdit = await callTool("edit_workspace_file", {
+      path: "src/dup.js",
+      target: "const x = 1;",
+      replacement: "const x = 2;",
+    });
+    assert.equal(ambigEdit.isError, true);
+
+    const replaceAllEdit = await callTool("edit_workspace_file", {
+      path: "src/dup.js",
+      target: "const x = 1;",
+      replacement: "const x = 2;",
+      replaceAll: true,
+    });
+    assert.equal(replaceAllEdit.isError, false);
+    assert.equal(
+      await fs.promises.readFile(path.join(subWorkspace, "src/dup.js"), "utf-8"),
+      "const x = 2;\nconst x = 2;\n",
+    );
+
+    // 9. GET /workspace/file rejects path traversal (400) and returns 404 for missing files
+    const traversalRead = await fetch(
+      `${base}/workspace/file?path=${encodeURIComponent("../../package.json")}`,
+    );
+    assert.equal(traversalRead.status, 400);
+
+    const missingRead = await fetch(
+      `${base}/workspace/file?path=${encodeURIComponent("does-not-exist.txt")}`,
+    );
+    assert.equal(missingRead.status, 404);
+
+    // 10. Symlink/junction escape rejection
+    const outsideDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "ca-outside-"));
+    try {
+      await fs.promises.writeFile(path.join(outsideDir, "secret.txt"), "top-secret", "utf-8");
+      const linkPath = path.join(subWorkspace, "escape-link");
+      await fs.promises.symlink(
+        outsideDir,
+        linkPath,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      const escapeRead = await callTool("read_workspace_file", { path: "escape-link/secret.txt" });
+      assert.equal(escapeRead.isError, true);
+      const escapeWrite = await callTool("write_workspace_file", {
+        path: "escape-link/pwn.txt",
+        content: "pwned",
+      });
+      assert.equal(escapeWrite.isError, true);
+    } finally {
+      await fs.promises.rm(outsideDir, { recursive: true, force: true });
+    }
+
+    // 11. run_workspace_command timeout enforcement & nonzero exit
+    const failCmd = await callTool("run_workspace_command", {
+      command: `${JSON.stringify(process.execPath)} -e "process.exit(3)"`,
+    });
+    assert.equal(failCmd.isError, false);
+    assert.equal(JSON.parse(failCmd.content[0].text).exitCode, 3);
+
+    const timeoutCmd = await callTool("run_workspace_command", {
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 5000)"`,
+      timeoutMs: 250,
+    });
+    assert.equal(timeoutCmd.isError, false);
+    assert.equal(JSON.parse(timeoutCmd.content[0].text).timedOut, true);
+
+    // 12. delete_workspace_file
+    const delRes = await callTool("delete_workspace_file", { path: "src/app.js" });
+    assert.equal(delRes.isError, false);
+  } finally {
+    await bridge.stop();
+    await fs.promises.rm(tmpRoot, { recursive: true, force: true });
     await fs.promises.rm(tmpStateDir, { recursive: true, force: true });
   }
 });

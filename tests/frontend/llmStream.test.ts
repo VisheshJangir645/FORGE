@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import http from 'node:http';
 import {
+  buildDirectOllamaCandidates,
   fetchAvailableModels,
   getDefaultBaseUrl,
+  normalizeBaseUrl,
   parseStreamPayload,
   probeOllamaWithFallbacks,
+  sanitizeGeminiSchema,
   streamCompletion,
+  toGeminiContents,
+  toOllamaMessages,
 } from '../../frontend/app/src/lib/llmStream';
 import type { ForgeSettings } from '../../frontend/app/src/types/forge';
 
@@ -272,6 +277,47 @@ describe('probeOllamaWithFallbacks', () => {
       }
     );
   });
+
+  test('buildDirectOllamaCandidates includes common local ports only for default local URLs', () => {
+    expect(normalizeBaseUrl('192.168.1.25:11434/')).toBe('http://192.168.1.25:11434');
+    const localCandidates = buildDirectOllamaCandidates('http://localhost:11434');
+    expect(localCandidates).toContain('http://127.0.0.1:11434');
+    expect(localCandidates).toContain('http://127.0.0.1:11435');
+    expect(localCandidates).toContain('http://127.0.0.1:11436');
+
+    const lanCandidates = buildDirectOllamaCandidates('http://192.168.1.25:11435');
+    expect(lanCandidates).toEqual(['http://192.168.1.25:11435']);
+  });
+
+  test('passes X-Ollama-Url to bridge /api/ollama/discover for custom URLs', async () => {
+    let seenHeader = '';
+    await withServer(
+      (req, res) => {
+        if (req.url === '/api/ollama/discover') {
+          seenHeader = String(req.headers['x-ollama-url'] || '');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              url: seenHeader,
+              models: [{ name: 'deepseek-r1:14b' }],
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      },
+      async (bridgeUrl) => {
+        const result = await probeOllamaWithFallbacks('http://127.0.0.1:1', bridgeUrl);
+        expect(seenHeader).toBe('http://127.0.0.1:1');
+        expect(result.viaBridge).toBe(true);
+        expect(result.resolvedBaseUrl).toBe(bridgeUrl);
+        expect(result.detectedOllamaUrl).toBe('http://127.0.0.1:1');
+        expect(result.models).toEqual(['deepseek-r1:14b']);
+      }
+    );
+  });
 });
 
 
@@ -334,5 +380,60 @@ describe('streamCompletion native tool calls', () => {
         ]);
       }
     );
+  });
+
+  test('toOllamaMessages preserves assistant tool_calls and tool_name', () => {
+    const serialized = toOllamaMessages([
+      { role: 'user', content: 'hi' },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'tc1', name: 'read_workspace_file', arguments: { path: 'a.ts' } }],
+      },
+      { role: 'tool', toolCallId: 'tc1', toolName: 'read_workspace_file', content: 'file body' },
+    ]);
+    expect(serialized[1]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ function: { name: 'read_workspace_file', arguments: { path: 'a.ts' } } }],
+    });
+    expect(serialized[2]).toEqual({
+      role: 'tool',
+      content: 'file body',
+      tool_name: 'read_workspace_file',
+    });
+  });
+
+  test('toGeminiContents merges consecutive tool turns, preserves text+functionCall, and sanitizes schema', () => {
+    const contents = toGeminiContents([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'check files' },
+      {
+        role: 'assistant',
+        content: 'Checking now',
+        toolCalls: [
+          { id: '1', name: 'read_workspace_file', arguments: { path: 'a.ts' } },
+          { id: '2', name: 'git_status', arguments: {} },
+        ],
+      },
+      { role: 'tool', toolCallId: '1', toolName: 'read_workspace_file', content: 'A' },
+      { role: 'tool', toolCallId: '2', toolName: 'git_status', content: 'clean' },
+    ]);
+
+    expect(contents).toHaveLength(3);
+    expect(contents[1].role).toBe('model');
+    expect(contents[1].parts).toHaveLength(3);
+    expect(contents[2].role).toBe('user');
+    expect(contents[2].parts).toHaveLength(2);
+
+    const cleaned = sanitizeGeminiSchema({
+      $schema: 'http://json-schema.org/draft-07/schema#',
+      type: 'object',
+      additionalProperties: false,
+      properties: { path: { type: 'string' } },
+    }) as Record<string, unknown>;
+    expect(cleaned.$schema).toBeUndefined();
+    expect(cleaned.additionalProperties).toBeUndefined();
+    expect(cleaned.type).toBe('object');
   });
 });

@@ -52,7 +52,7 @@ fn main() {
                     }
                     if let Ok(mut pid_guard) = state.pid.lock() {
                         *pid_guard = Some(child_pid);
-                    }
+                    };
                 }
                 Err(err) => {
                     eprintln!("[FORGE] Bridge sidecar failed to start (non-fatal): {err}");

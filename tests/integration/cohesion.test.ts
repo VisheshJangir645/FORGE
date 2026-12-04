@@ -258,4 +258,93 @@ describe('Cross-component cohesion & stress tests', () => {
     expect(sitemapRes.status).toBe(200);
     expect(await sitemapRes.text()).toContain('<urlset');
   });
+
+  test('Autonomous builder end-to-end loop: scaffold, test, fix bug, and re-verify via bridge', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const { createBridgeServer } = await import('../../bridge/server.mjs');
+    const { callMcpTool, fetchMcpTools } = await import('../../frontend/app/src/lib/mcpClient');
+
+    const tmpWs = await mkdtemp(resolve(os.tmpdir(), 'forge-e2e-ws-'));
+    const tmpState = await mkdtemp(resolve(os.tmpdir(), 'forge-e2e-state-'));
+    const bridge = createBridgeServer({
+      port: 0,
+      workspaceRoot: tmpWs,
+      stateDir: tmpState,
+      requireAuthToken: true,
+      authToken: 'e2e-token',
+    });
+
+    try {
+      const { port } = await bridge.start();
+      const base = `http://127.0.0.1:${port}`;
+      const tools = await fetchMcpTools(base, undefined, 'e2e-token');
+      expect(tools.some((t) => t.name === 'write_workspace_file')).toBe(true);
+      expect(tools.some((t) => t.name === 'run_workspace_command')).toBe(true);
+
+      // Round 1: scaffold package.json, buggy index.js, and index.test.js
+      await callMcpTool(
+        base,
+        'write_workspace_file',
+        { path: 'package.json', content: JSON.stringify({ name: 'mini-app', type: 'module' }, null, 2) },
+        undefined,
+        'e2e-token',
+      );
+      await callMcpTool(
+        base,
+        'write_workspace_file',
+        { path: 'index.js', content: 'export function add(a, b) {\n  return a - b;\n}\n' },
+        undefined,
+        'e2e-token',
+      );
+      await callMcpTool(
+        base,
+        'write_workspace_file',
+        {
+          path: 'index.test.js',
+          content:
+            "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from './index.js';\ntest('add', () => { assert.equal(add(2, 3), 5); });\n",
+        },
+        undefined,
+        'e2e-token',
+      );
+
+      // Round 2: run test -> fails
+      const failRun = JSON.parse(
+        await callMcpTool(
+          base,
+          'run_workspace_command',
+          { command: 'node --test index.test.js' },
+          undefined,
+          'e2e-token',
+        ),
+      );
+      expect(failRun.exitCode).not.toBe(0);
+
+      // Round 3: edit_workspace_file fixes the bug
+      await callMcpTool(
+        base,
+        'edit_workspace_file',
+        { path: 'index.js', target: 'return a - b;', replacement: 'return a + b;' },
+        undefined,
+        'e2e-token',
+      );
+
+      // Round 4: re-run test -> passes
+      const passRun = JSON.parse(
+        await callMcpTool(
+          base,
+          'run_workspace_command',
+          { command: 'node --test index.test.js' },
+          undefined,
+          'e2e-token',
+        ),
+      );
+      expect(passRun.exitCode).toBe(0);
+    } finally {
+      await bridge.stop();
+      await rm(tmpWs, { recursive: true, force: true });
+      await rm(tmpState, { recursive: true, force: true });
+    }
+  });
 });

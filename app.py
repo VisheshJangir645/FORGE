@@ -17,22 +17,31 @@ st.set_page_config(
 st.markdown("""
 <style>
     .stApp {
-        background-color: #0d1117;
-        color: #c9d1d9;
+        background-color: #090b0c;
+        color: #e9edeb;
     }
     .stSidebar {
-        background-color: #161b22;
+        background-color: #0c0e0f;
+        border-right: 1px solid #303131;
     }
     h1, h2, h3 {
-        color: #58a6ff !important;
-        font-family: 'Courier New', Courier, monospace;
+        color: #d7ff38 !important;
+        letter-spacing: -0.02em;
     }
     .stChatMessage {
-        background-color: #1c2128 !important;
+        background-color: #141516 !important;
         border-radius: 10px;
         padding: 15px;
-        border: 1px solid #30363d;
+        border: 1px solid #303131;
         margin-bottom: 10px;
+    }
+    .stButton > button {
+        border-color: #303131;
+        color: #e9edeb;
+    }
+    .stButton > button:hover {
+        border-color: #d7ff38;
+        color: #d7ff38;
     }
 </style>
 """, unsafe_allow_html=True)

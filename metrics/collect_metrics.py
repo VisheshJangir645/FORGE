@@ -182,35 +182,48 @@ def collect_runtime_packages() -> dict:
     return {"python_packages": py_pkgs, "cli_tools": tools}
 
 
+def _parse_bun_counts(res: dict) -> tuple[int, int, int]:
+    text = res["stdout"] + "\n" + res["stderr"]
+    m_pass = re.search(r"(\d+)\s+pass", text)
+    m_fail = re.search(r"(\d+)\s+fail", text)
+    m_exp = re.search(r"(\d+)\s+expect\(\)\s+calls", text)
+    return (
+        int(m_pass.group(1)) if m_pass else 0,
+        int(m_fail.group(1)) if m_fail else 0,
+        int(m_exp.group(1)) if m_exp else 0,
+    )
+
+
+def _parse_node_counts(res: dict) -> tuple[int, int]:
+    text = res["stdout"] + "\n" + res["stderr"]
+    m_np = re.search(r"pass\s+(\d+)", text)
+    m_nf = re.search(r"fail\s+(\d+)", text)
+    return (
+        int(m_np.group(1)) if m_np else 0,
+        int(m_nf.group(1)) if m_nf else 0,
+    )
+
+
 def collect_test_and_build_checks() -> dict:
-    # 1. Bun frontend tests
-    bun_res = run_cmd(["bun", "test", "tests/frontend"])
-    bun_pass = 0
-    bun_fail = 0
-    bun_expects = 0
-    m_pass = re.search(r"(\d+)\s+pass", bun_res["stdout"] + "\n" + bun_res["stderr"])
-    m_fail = re.search(r"(\d+)\s+fail", bun_res["stdout"] + "\n" + bun_res["stderr"])
-    m_exp = re.search(r"(\d+)\s+expect\(\)\s+calls", bun_res["stdout"] + "\n" + bun_res["stderr"])
-    if m_pass:
-        bun_pass = int(m_pass.group(1))
-    if m_fail:
-        bun_fail = int(m_fail.group(1))
-    if m_exp:
-        bun_expects = int(m_exp.group(1))
+    # 1. Bun frontend & integration tests
+    fe_bun_res = run_cmd(["bun", "test", "tests/frontend"])
+    fe_pass, fe_fail, fe_expects = _parse_bun_counts(fe_bun_res)
 
-    # 2. Node extension tests
-    node_res = run_cmd(["node", "--test", "tests/extension/streamParser.test.mjs"])
-    node_pass = 0
-    node_fail = 0
-    m_np = re.search(r"pass\s+(\d+)", node_res["stdout"])
-    m_nf = re.search(r"fail\s+(\d+)", node_res["stdout"])
-    if m_np:
-        node_pass = int(m_np.group(1))
-    if m_nf:
-        node_fail = int(m_nf.group(1))
+    int_bun_res = run_cmd(["bun", "test", "tests/integration"])
+    int_pass, int_fail, int_expects = _parse_bun_counts(int_bun_res)
 
-    # 3. Frontend typecheck
+    # 2. Node extension & bridge tests
+    ext_node_res = run_cmd(["node", "--test", "tests/extension/*.test.mjs"])
+    ext_pass, ext_fail = _parse_node_counts(ext_node_res)
+
+    bridge_node_res = run_cmd(["node", "--test", "tests/bridge/*.test.mjs"])
+    bridge_pass, bridge_fail = _parse_node_counts(bridge_node_res)
+
+    # 3. Frontend & Web Frontend typechecks + ESLint
     fe_tsc = run_cmd(["bun", "run", "typecheck"], cwd=ROOT / "frontend" / "app")
+    fe_lint = run_cmd(["bun", "run", "lint"], cwd=ROOT / "frontend" / "app")
+    web_tsc = run_cmd(["bun", "run", "typecheck"], cwd=ROOT / "web frontend" / "app")
+    web_lint = run_cmd(["bun", "run", "lint"], cwd=ROOT / "web frontend" / "app")
 
     # 4. VS Code extension typecheck
     ext_tsc = run_cmd(["npx", "tsc", "--noEmit"], cwd=ROOT / "vscode-extension")
@@ -225,31 +238,60 @@ def collect_test_and_build_checks() -> dict:
     m_py = re.search(r"Ran\s+(\d+)\s+test", py_unit["stdout"] + "\n" + py_unit["stderr"])
     py_passed = int(m_py.group(1)) if (py_unit["ok"] and m_py) else 0
 
+    bun_passed = fe_pass + int_pass
+    node_passed = ext_pass + bridge_pass
+    total_js_failed = fe_fail + int_fail + ext_fail + bridge_fail
+    bun_expects = fe_expects + int_expects
+
     return {
         "suites": [
             {
                 "name": "FORGE Frontend (bun test tests/frontend)",
-                "passed": bun_pass,
-                "failed": bun_fail,
-                "expects": bun_expects,
-                "duration_s": bun_res["duration_s"],
-                "status": "PASS" if bun_res["ok"] and bun_fail == 0 else "FAIL",
+                "passed": fe_pass,
+                "failed": fe_fail,
+                "expects": fe_expects,
+                "duration_s": fe_bun_res["duration_s"],
+                "status": "PASS" if fe_bun_res["ok"] and fe_fail == 0 else "FAIL",
+            },
+            {
+                "name": "Cohesion & Stress (bun test tests/integration)",
+                "passed": int_pass,
+                "failed": int_fail,
+                "expects": int_expects,
+                "duration_s": int_bun_res["duration_s"],
+                "status": "PASS" if int_bun_res["ok"] and int_fail == 0 else "FAIL",
             },
             {
                 "name": "VS Code Extension (node --test tests/extension)",
-                "passed": node_pass,
-                "failed": node_fail,
+                "passed": ext_pass,
+                "failed": ext_fail,
                 "expects": 0,
-                "duration_s": node_res["duration_s"],
-                "status": "PASS" if node_res["ok"] and node_fail == 0 else "FAIL",
+                "duration_s": ext_node_res["duration_s"],
+                "status": "PASS" if ext_node_res["ok"] and ext_fail == 0 else "FAIL",
             },
             {
-                "name": "FORGE Typecheck (tsc --noEmit)",
-                "passed": 1 if fe_tsc["ok"] else 0,
-                "failed": 0 if fe_tsc["ok"] else 1,
+                "name": "Bridge & MCP Host (node --test tests/bridge)",
+                "passed": bridge_pass,
+                "failed": bridge_fail,
                 "expects": 0,
-                "duration_s": fe_tsc["duration_s"],
-                "status": "PASS" if fe_tsc["ok"] else "FAIL",
+                "duration_s": bridge_node_res["duration_s"],
+                "status": "PASS" if bridge_node_res["ok"] and bridge_fail == 0 else "FAIL",
+            },
+            {
+                "name": "FORGE Typecheck & Lint (tsc + eslint)",
+                "passed": (1 if fe_tsc["ok"] else 0) + (1 if fe_lint["ok"] else 0),
+                "failed": (0 if fe_tsc["ok"] else 1) + (0 if fe_lint["ok"] else 1),
+                "expects": 0,
+                "duration_s": round(fe_tsc["duration_s"] + fe_lint["duration_s"], 4),
+                "status": "PASS" if fe_tsc["ok"] and fe_lint["ok"] else "FAIL",
+            },
+            {
+                "name": "Web Download Site (tsc + eslint)",
+                "passed": (1 if web_tsc["ok"] else 0) + (1 if web_lint["ok"] else 0),
+                "failed": (0 if web_tsc["ok"] else 1) + (0 if web_lint["ok"] else 1),
+                "expects": 0,
+                "duration_s": round(web_tsc["duration_s"] + web_lint["duration_s"], 4),
+                "status": "PASS" if web_tsc["ok"] and web_lint["ok"] else "FAIL",
             },
             {
                 "name": "VS Code Ext Typecheck (tsc --noEmit)",
@@ -276,46 +318,47 @@ def collect_test_and_build_checks() -> dict:
                 "status": "PASS" if py_unit["ok"] else "BLOCKED (missing langchain_core)",
             },
         ],
-        "total_js_tests_passed": bun_pass + node_pass,
-        "total_js_tests_failed": bun_fail + node_fail,
+        "bun_passed": bun_passed,
+        "node_passed": node_passed,
+        "total_js_tests_passed": bun_passed + node_passed,
+        "total_js_tests_failed": total_js_failed,
         "bun_expects": bun_expects,
     }
 
 
 def collect_benchmarks_and_latency() -> dict:
-    # Throughput benchmark: parse 10,000 NDJSON/SSE payloads via Node or Python
-    bench_script = """
-    const { parseStreamPayload } = (() => {
-      return {
-        parse(line) {
-          const t = line.trim();
-          if (!t) return null;
-          const p = t.startsWith('data:') ? t.slice(5).trim() : t;
-          if (!p || p === '[DONE]') return null;
-          const d = JSON.parse(p);
-          return d.message?.content ?? d.chunk ?? d.choices?.[0]?.delta?.content ?? null;
-        }
-      };
-    })();
-    """
-    t0 = time.perf_counter()
-    sample_lines = [
-        '{"message":{"content":"token"}}',
-        'data: {"choices":[{"delta":{"content":"delta"}}]}',
-        '{"chunk":"bridge"}',
-        'data: [DONE]',
-    ] * 2500
-    parsed_ok = 0
-    for ln in sample_lines:
-        s = ln.strip()
-        if s.startswith("data:"):
-            s = s[5:].strip()
-        if s and s != "[DONE]":
-            d = json.loads(s)
-            if "message" in d or "choices" in d or "chunk" in d:
-                parsed_ok += 1
-    dt = max(time.perf_counter() - t0, 1e-6)
-    rows_per_sec = round(len(sample_lines) / dt, 1)
+    # Throughput benchmark: run actual shared/streamParser.mjs parseStreamLine over 10,000 payloads
+    js_bench = """
+import { parseStreamLine } from './shared/streamParser.mjs';
+const samples = [
+  '{"message":{"content":"token"}}',
+  'data: {"choices":[{"delta":{"content":"delta"}}]}',
+  '{"chunk":"bridge"}',
+  'data: [DONE]',
+];
+const rows = [];
+for (let i = 0; i < 2500; i++) rows.push(...samples);
+const t0 = performance.now();
+let parsedOk = 0;
+for (const ln of rows) {
+  const res = parseStreamLine(ln);
+  if (res && res.chunk) parsedOk++;
+}
+const dt = Math.max((performance.now() - t0) / 1000, 1e-6);
+console.log(JSON.stringify({ rows: rows.length, dt, parsedOk }));
+"""
+    bench_proc = subprocess.run(
+        ["node", "--input-type=module", "-"],
+        input=js_bench,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    bench_data = json.loads(bench_proc.stdout.strip().splitlines()[-1])
+    dt = float(bench_data["dt"])
+    row_count = int(bench_data["rows"])
+    rows_per_sec = round(row_count / dt, 1)
 
     # Local HTTP latency benchmark against an in-process mock server
     class BenchHandler(BaseHTTPRequestHandler):
@@ -382,7 +425,7 @@ def collect_benchmarks_and_latency() -> dict:
         server.server_close()
 
     return {
-        "payload_parse_rows": len(sample_lines),
+        "payload_parse_rows": row_count,
         "payload_parse_duration_s": round(dt, 4),
         "payload_parse_rows_per_sec": rows_per_sec,
         "latencies": latencies,

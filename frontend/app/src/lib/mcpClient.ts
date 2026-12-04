@@ -94,17 +94,26 @@ export function executeWorkspaceTool(
 
 let rpcSeq = 1;
 
+function bridgeHeaders(bridgeToken?: string): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (bridgeToken && bridgeToken.trim()) {
+    headers["X-Forge-Token"] = bridgeToken.trim();
+  }
+  return headers;
+}
+
 export async function mcpRpcCall<T = unknown>(
   proxyUrl: string,
   method: string,
   params: Record<string, unknown> = {},
   signal?: AbortSignal,
+  bridgeToken?: string,
 ): Promise<T> {
   const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
   if (!cleanUrl) throw new Error("MCP bridge URL is not configured.");
   const res = await fetch(`${cleanUrl}/mcp`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: bridgeHeaders(bridgeToken),
     body: JSON.stringify({ jsonrpc: "2.0", id: rpcSeq++, method, params }),
     signal,
   });
@@ -121,6 +130,7 @@ export async function mcpRpcCall<T = unknown>(
 export async function fetchMcpTools(
   proxyUrl: string,
   signal?: AbortSignal,
+  bridgeToken?: string,
 ): Promise<McpToolDefinition[]> {
   const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
   if (!cleanUrl) return [];
@@ -129,6 +139,7 @@ export async function fetchMcpTools(
     "tools/list",
     {},
     signal,
+    bridgeToken,
   );
   return Array.isArray(result?.tools) ? result.tools : [];
 }
@@ -138,11 +149,12 @@ export async function callMcpTool(
   name: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
+  bridgeToken?: string,
 ): Promise<string> {
   const result = await mcpRpcCall<{
     content?: Array<{ type?: string; text?: string }>;
     isError?: boolean;
-  }>(proxyUrl, "tools/call", { name, arguments: args }, signal);
+  }>(proxyUrl, "tools/call", { name, arguments: args }, signal, bridgeToken);
   const text = Array.isArray(result?.content)
     ? result.content.map((c) => c.text ?? "").join("\n")
     : "";
@@ -150,6 +162,91 @@ export async function callMcpTool(
     throw new Error(text || `Tool "${name}" failed.`);
   }
   return text;
+}
+
+export interface BridgeFileMetadata {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export async function fetchBridgeWorkspaceRoot(
+  proxyUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
+  if (!cleanUrl) throw new Error("Bridge URL is not configured.");
+  const res = await fetch(`${cleanUrl}/workspace/root`, { signal });
+  if (!res.ok) throw new Error(`Workspace root HTTP ${res.status}`);
+  const data = (await res.json()) as { root?: string };
+  return data.root || "";
+}
+
+export async function setBridgeWorkspaceRoot(
+  proxyUrl: string,
+  targetPath: string,
+  createIfMissing = false,
+  bridgeToken?: string,
+  signal?: AbortSignal,
+): Promise<{ root: string; servers?: McpServerStatusItem[] }> {
+  const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
+  if (!cleanUrl) throw new Error("Bridge URL is not configured.");
+  const res = await fetch(`${cleanUrl}/workspace/root`, {
+    method: "POST",
+    headers: bridgeHeaders(bridgeToken),
+    body: JSON.stringify({ path: targetPath, createIfMissing }),
+    signal,
+  });
+  const data = (await res.json()) as {
+    root?: string;
+    servers?: McpServerStatusItem[];
+    error?: string;
+  };
+  if (!res.ok || data.error) {
+    throw new Error(data.error || `Set workspace failed HTTP ${res.status}`);
+  }
+  return { root: data.root || targetPath, servers: data.servers };
+}
+
+export async function fetchBridgeWorkspaceFiles(
+  proxyUrl: string,
+  signal?: AbortSignal,
+): Promise<{ root: string; files: BridgeFileMetadata[] }> {
+  const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
+  if (!cleanUrl) return { root: "", files: [] };
+  const res = await fetch(`${cleanUrl}/workspace/files`, { signal });
+  if (!res.ok) throw new Error(`Workspace files HTTP ${res.status}`);
+  const data = (await res.json()) as { root?: string; files?: BridgeFileMetadata[] };
+  return {
+    root: data.root || "",
+    files: Array.isArray(data.files) ? data.files : [],
+  };
+}
+
+export async function fetchBridgeWorkspaceFile(
+  proxyUrl: string,
+  relPath: string,
+  signal?: AbortSignal,
+): Promise<{ path: string; size: number; content: string }> {
+  const cleanUrl = proxyUrl.trim().replace(/\/$/, "");
+  if (!cleanUrl) throw new Error("Bridge URL is not configured.");
+  const res = await fetch(`${cleanUrl}/workspace/file?path=${encodeURIComponent(relPath)}`, {
+    signal,
+  });
+  const data = (await res.json()) as {
+    path?: string;
+    size?: number;
+    content?: string;
+    error?: string;
+  };
+  if (!res.ok || data.error) {
+    throw new Error(data.error || `Read workspace file HTTP ${res.status}`);
+  }
+  return {
+    path: data.path || relPath,
+    size: data.size ?? 0,
+    content: data.content ?? "",
+  };
 }
 
 export async function fetchMcpServers(
@@ -205,8 +302,15 @@ export async function addMcpServer(
   return Array.isArray(data.servers) ? data.servers : [];
 }
 
-export function formatToolsPrompt(tools: McpToolDefinition[]): string {
+export function formatToolsPrompt(
+  tools: McpToolDefinition[],
+  includeXmlInstructions = true,
+): string {
   if (tools.length === 0) return "";
+  if (!includeXmlInstructions) {
+    const names = tools.map((t) => `${t.name}: ${t.description}`).join("\n");
+    return `Available Tools:\n${names}`;
+  }
   const list = tools
     .map(
       (t) =>
@@ -219,22 +323,29 @@ export function formatToolsPrompt(tools: McpToolDefinition[]): string {
   );
 }
 
-export function parseToolCall(text: string): ParsedToolCall | null {
-  const match = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i.exec(text);
-  if (!match) return null;
-  try {
-    const parsed = JSON.parse(match[1]) as { name?: unknown; arguments?: unknown };
-    if (typeof parsed.name === "string" && parsed.name.trim()) {
-      return {
-        name: parsed.name.trim(),
-        arguments:
-          parsed.arguments && typeof parsed.arguments === "object"
-            ? (parsed.arguments as Record<string, unknown>)
-            : {},
-      };
+export function parseToolCalls(text: string): ParsedToolCall[] {
+  const results: ParsedToolCall[] = [];
+  const regex = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1]) as { name?: unknown; arguments?: unknown };
+      if (typeof parsed.name === "string" && parsed.name.trim()) {
+        results.push({
+          name: parsed.name.trim(),
+          arguments:
+            parsed.arguments && typeof parsed.arguments === "object"
+              ? (parsed.arguments as Record<string, unknown>)
+              : {},
+        });
+      }
+    } catch {
+      // Skip malformed block
     }
-  } catch {
-    return null;
   }
-  return null;
+  return results;
+}
+
+export function parseToolCall(text: string): ParsedToolCall | null {
+  return parseToolCalls(text)[0] ?? null;
 }

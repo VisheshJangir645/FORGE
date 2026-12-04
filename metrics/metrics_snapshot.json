@@ -1,38 +1,38 @@
 {
-  "generated_utc": "2026-12-02T14:12:54.362486+00:00",
+  "generated_utc": "2026-12-04T15:08:51.794286+00:00",
   "git": {
-    "commit_count": 2,
-    "latest_hash": "917675a",
-    "latest_timestamp": "2026-12-02T13:21:04+05:30",
+    "commit_count": 3,
+    "latest_hash": "22cfc88",
+    "latest_timestamp": "2026-12-02T22:03:17+05:30",
     "span_start": "2026-12-02",
     "span_end": "2026-12-02",
-    "working_tree_dirty_count": 559
+    "working_tree_dirty_count": 44
   },
   "inventory": {
     "rows": [
       {
         "group": "Python Core & UI (app.py, core/)",
         "files": 4,
-        "total_lines": 314,
-        "non_empty_lines": 266
+        "total_lines": 323,
+        "non_empty_lines": 275
       },
       {
         "group": "FORGE App Source (frontend/app/src)",
-        "files": 29,
-        "total_lines": 5120,
-        "non_empty_lines": 4865
+        "files": 41,
+        "total_lines": 8517,
+        "non_empty_lines": 8095
       },
       {
         "group": "Bridge, Shared & Desktop (bridge/, shared/, src-tauri/)",
         "files": 10,
-        "total_lines": 6643,
-        "non_empty_lines": 6548
+        "total_lines": 7336,
+        "non_empty_lines": 7201
       },
       {
         "group": "FORGE Config (frontend/app)",
         "files": 13,
-        "total_lines": 337,
-        "non_empty_lines": 323
+        "total_lines": 348,
+        "non_empty_lines": 334
       },
       {
         "group": "Web Download Page (web frontend/app)",
@@ -48,9 +48,9 @@
       },
       {
         "group": "Test Suites & Mocks (tests/)",
-        "files": 11,
-        "total_lines": 1267,
-        "non_empty_lines": 1146
+        "files": 15,
+        "total_lines": 2204,
+        "non_empty_lines": 1998
       },
       {
         "group": "Root Config & Docs",
@@ -59,33 +59,33 @@
         "non_empty_lines": 77
       }
     ],
-    "total_files": 99,
-    "total_lines": 16450,
-    "total_non_empty_lines": 15784,
+    "total_files": 115,
+    "total_lines": 21497,
+    "total_non_empty_lines": 20539,
     "top_extensions": [
       [
         ".json",
-        5965
+        5968
       ],
       [
         ".ts",
-        3294
+        5280
       ],
       [
         ".tsx",
-        2664
+        4074
       ],
       [
         ".css",
-        2408
+        3070
       ],
       [
         ".mjs",
-        1495
+        2472
       ],
       [
         ".py",
-        388
+        397
       ],
       [
         ".js",
@@ -117,10 +117,18 @@
     "suites": [
       {
         "name": "FORGE Frontend (bun test tests/frontend)",
-        "passed": 18,
+        "passed": 46,
         "failed": 0,
-        "expects": 67,
-        "duration_s": 0.3532,
+        "expects": 186,
+        "duration_s": 0.1769,
+        "status": "PASS"
+      },
+      {
+        "name": "Cohesion & Stress (bun test tests/integration)",
+        "passed": 6,
+        "failed": 0,
+        "expects": 71,
+        "duration_s": 0.6261,
         "status": "PASS"
       },
       {
@@ -128,15 +136,31 @@
         "passed": 5,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.439,
+        "duration_s": 0.2138,
         "status": "PASS"
       },
       {
-        "name": "FORGE Typecheck (tsc --noEmit)",
-        "passed": 1,
+        "name": "Bridge & MCP Host (node --test tests/bridge)",
+        "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 4.1619,
+        "duration_s": 1.6255,
+        "status": "PASS"
+      },
+      {
+        "name": "FORGE Typecheck & Lint (tsc + eslint)",
+        "passed": 2,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 5.2646,
+        "status": "PASS"
+      },
+      {
+        "name": "Web Download Site (tsc + eslint)",
+        "passed": 2,
+        "failed": 0,
+        "expects": 0,
+        "duration_s": 3.5507,
         "status": "PASS"
       },
       {
@@ -144,7 +168,7 @@
         "passed": 1,
         "failed": 0,
         "expects": 0,
-        "duration_s": 3.8224,
+        "duration_s": 1.922,
         "status": "PASS"
       },
       {
@@ -152,7 +176,7 @@
         "passed": 4,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.1581,
+        "duration_s": 0.0734,
         "status": "PASS"
       },
       {
@@ -160,42 +184,44 @@
         "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 5.7262,
+        "duration_s": 2.8846,
         "status": "PASS"
       }
     ],
-    "total_js_tests_passed": 23,
+    "bun_passed": 52,
+    "node_passed": 11,
+    "total_js_tests_passed": 63,
     "total_js_tests_failed": 0,
-    "bun_expects": 67
+    "bun_expects": 257
   },
   "benchmarks": {
     "payload_parse_rows": 10000,
-    "payload_parse_duration_s": 0.0188,
-    "payload_parse_rows_per_sec": 531691.5,
+    "payload_parse_duration_s": 0.0036,
+    "payload_parse_rows_per_sec": 2789711.5,
     "latencies": [
       {
         "endpoint": "GET /api/tags",
-        "mean_ms": 23.55,
-        "p50_ms": 1.14,
-        "p95_ms": 313.87
+        "mean_ms": 16.14,
+        "p50_ms": 0.69,
+        "p95_ms": 165.97
       },
       {
         "endpoint": "POST /api/chat",
-        "mean_ms": 3.41,
-        "p50_ms": 1.15,
-        "p95_ms": 24.08
+        "mean_ms": 7.12,
+        "p50_ms": 1.28,
+        "p95_ms": 16.66
       },
       {
         "endpoint": "POST /generate",
-        "mean_ms": 9.34,
-        "p50_ms": 13.27,
-        "p95_ms": 16.09
+        "mean_ms": 6.21,
+        "p50_ms": 1.17,
+        "p95_ms": 16.21
       },
       {
         "endpoint": "POST /chat/completions",
-        "mean_ms": 5.44,
-        "p50_ms": 2.08,
-        "p95_ms": 13.94
+        "mean_ms": 7.81,
+        "p50_ms": 11.53,
+        "p95_ms": 15.87
       }
     ]
   },
@@ -203,8 +229,8 @@
     "wrangler_present": true,
     "migrations": [],
     "client_file_count": 2,
-    "client_bytes": 445641,
+    "client_bytes": 751003,
     "server_bytes": 3342,
-    "vscode_ext_js_bytes": 19312
+    "vscode_ext_js_bytes": 19303
   }
 }

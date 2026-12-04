@@ -2,13 +2,77 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import { parseStreamLine } from "../shared/streamParser.mjs";
-import { McpHost } from "./mcpHost.mjs";
+import { listWorkspaceFilesMetadata, McpHost, resolveSafePath } from "./mcpHost.mjs";
 
-function setCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== "string") return true;
+  if (origin === "tauri://localhost" || origin === "https://tauri.localhost") return true;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function setCorsHeaders(res, origin) {
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, Mcp-Session-Id, X-Ollama-Url, X-Forge-Token",
+  );
+}
+
+export function normalizeOllamaUrl(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim().replace(/\/$/, "");
+  if (!trimmed) return "";
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (u.hostname === "0.0.0.0") u.hostname = "127.0.0.1";
+    if (!u.port && u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+      u.port = "11434";
+    }
+    return u.origin;
+  } catch {
+    return "";
+  }
+}
+
+export function buildOllamaCandidates({ configuredUrl, overrideUrl, includeCommonPorts = true }) {
+  const seen = new Set();
+  const add = (val) => {
+    const norm = normalizeOllamaUrl(val);
+    if (norm && !seen.has(norm)) seen.add(norm);
+    if (norm.includes("://localhost")) {
+      const loopback = norm.replace("://localhost", "://127.0.0.1");
+      if (!seen.has(loopback)) seen.add(loopback);
+    } else if (norm.includes("://127.0.0.1")) {
+      const local = norm.replace("://127.0.0.1", "://localhost");
+      if (!seen.has(local)) seen.add(local);
+    }
+  };
+
+  if (overrideUrl) add(overrideUrl);
+  if (configuredUrl) add(configuredUrl);
+  if (process.env.OLLAMA_HOST) add(process.env.OLLAMA_HOST);
+  if (includeCommonPorts) {
+    for (const p of [11434, 11435, 11436]) {
+      add(`http://127.0.0.1:${p}`);
+      add(`http://localhost:${p}`);
+    }
+    add("http://[::1]:11434");
+  }
+  return Array.from(seen);
 }
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -44,11 +108,45 @@ export function createBridgeServer(options = {}) {
   const host = options.host || process.env.BRIDGE_HOST || "127.0.0.1";
   const port = options.port ?? Number(process.env.BRIDGE_PORT || 4571);
   const provider = options.provider || process.env.BRIDGE_PROVIDER || "ollama";
+  const hasExplicitOllama = Boolean(options.ollamaBaseUrl || process.env.OLLAMA_BASE_URL);
   const ollamaBaseUrl = (
-    options.ollamaBaseUrl ||
-    process.env.OLLAMA_BASE_URL ||
+    normalizeOllamaUrl(options.ollamaBaseUrl || process.env.OLLAMA_BASE_URL || process.env.OLLAMA_HOST) ||
     "http://localhost:11434"
-  ).replace(/\/$/, "");
+  );
+  let cachedOllamaUrl = "";
+  let cachedOllamaAt = 0;
+
+  async function discoverOllama(overrideUrl) {
+    const now = Date.now();
+    if (!overrideUrl && cachedOllamaUrl && now - cachedOllamaAt < 15000) {
+      return { ollamaUrl: cachedOllamaUrl, models: null };
+    }
+    const candidates = buildOllamaCandidates({
+      configuredUrl: ollamaBaseUrl,
+      overrideUrl,
+      includeCommonPorts: !hasExplicitOllama,
+    });
+    let lastErr = "Ollama unreachable";
+    for (const base of candidates) {
+      try {
+        const upstream = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(1500) });
+        if (!upstream.ok) continue;
+        const data = await upstream.json();
+        if (!overrideUrl) {
+          cachedOllamaUrl = base;
+          cachedOllamaAt = Date.now();
+        }
+        return {
+          ollamaUrl: base,
+          models: Array.isArray(data?.models) ? data.models : [],
+          raw: JSON.stringify(data),
+        };
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err);
+      }
+    }
+    throw new Error(`Ollama unreachable (${lastErr}); checked ${candidates.join(", ")}`);
+  }
   const openaiBaseUrl = (
     options.openaiBaseUrl ||
     process.env.OPENAI_BASE_URL ||
@@ -62,11 +160,33 @@ export function createBridgeServer(options = {}) {
     process.env.CODE_ASSISTANT_HOME ||
     path.join(os.homedir(), ".code-assistant");
   const discoveryFile = path.join(stateDir, "server.json");
+  const authToken =
+    options.authToken ||
+    process.env.BRIDGE_AUTH_TOKEN ||
+    crypto.randomBytes(24).toString("hex");
+  const requireAuthToken =
+    Boolean(
+      options.requireAuthToken ||
+        options.authToken ||
+        process.env.BRIDGE_AUTH_TOKEN ||
+        process.env.BRIDGE_REQUIRE_TOKEN === "1",
+    ) && process.env.BRIDGE_ALLOW_UNAUTHENTICATED !== "1";
+
+  const isAuthorized = (req) => {
+    if (!requireAuthToken) return true;
+    const provided = typeof req.headers["x-forge-token"] === "string" ? req.headers["x-forge-token"] : "";
+    return provided === authToken;
+  };
 
   const mcpHost = new McpHost({ workspaceRoot, stateDir });
 
   const server = http.createServer(async (req, res) => {
-    setCorsHeaders(res);
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+    if (origin && !isAllowedOrigin(origin)) {
+      sendJson(res, 403, { error: "Origin not allowed." });
+      return;
+    }
+    setCorsHeaders(res, origin);
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -85,24 +205,38 @@ export function createBridgeServer(options = {}) {
       return;
     }
 
+    if (req.method === "GET" && reqUrl.pathname === "/api/ollama/discover") {
+      try {
+        const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const found = await discoverOllama(override);
+        sendJson(res, 200, {
+          ok: true,
+          ollamaUrl: found.ollamaUrl,
+          models: found.models ?? [],
+        });
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+
     if (req.method === "GET" && reqUrl.pathname === "/api/tags") {
-      const candidates = [ollamaBaseUrl];
-      if (ollamaBaseUrl.includes("://localhost")) {
-        candidates.push(ollamaBaseUrl.replace("://localhost", "://127.0.0.1"));
-      }
-      let lastErr = "Ollama unreachable";
-      for (const base of candidates) {
-        try {
-          const upstream = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(4000) });
-          const text = await upstream.text();
-          res.writeHead(upstream.status, { "Content-Type": "application/json" });
-          res.end(text);
+      try {
+        const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const found = await discoverOllama(override);
+        if (found.raw) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(found.raw);
           return;
-        } catch (err) {
-          lastErr = err instanceof Error ? err.message : String(err);
         }
+        const upstream = await fetch(`${found.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(4000) });
+        const text = await upstream.text();
+        res.writeHead(upstream.status, { "Content-Type": "application/json" });
+        res.end(text);
+      } catch (err) {
+        cachedOllamaUrl = "";
+        sendJson(res, 502, { error: err instanceof Error ? err.message : "Ollama unreachable" });
       }
-      sendJson(res, 502, { error: `Ollama unreachable: ${lastErr}` });
       return;
     }
 
@@ -112,7 +246,9 @@ export function createBridgeServer(options = {}) {
       res.on("close", onClose);
       try {
         const body = await readJsonBody(req);
-        const upstream = await fetch(`${ollamaBaseUrl}/api/chat`, {
+        const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const { ollamaUrl } = await discoverOllama(override);
+        const upstream = await fetch(`${ollamaUrl}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -142,8 +278,78 @@ export function createBridgeServer(options = {}) {
       return;
     }
 
+    // Workspace management & lazy file sync endpoints
+    if (req.method === "GET" && reqUrl.pathname === "/workspace/root") {
+      sendJson(res, 200, { root: mcpHost.workspaceRoot });
+      return;
+    }
+
+    if (req.method === "POST" && reqUrl.pathname === "/workspace/root") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const newRoot = await mcpHost.setWorkspaceRoot(String(body.path || ""), {
+          createIfMissing: Boolean(body.createIfMissing),
+        });
+        sendJson(res, 200, { root: newRoot, servers: mcpHost.getServersStatus() });
+      } catch (err) {
+        if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+          sendJson(res, 404, { error: "File not found." });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return;
+    }
+
+    if (req.method === "GET" && reqUrl.pathname === "/workspace/files") {
+      try {
+        const files = await listWorkspaceFilesMetadata(mcpHost.workspaceRoot, { limit: 200 });
+        sendJson(res, 200, { root: mcpHost.workspaceRoot, files });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && reqUrl.pathname === "/workspace/file") {
+      try {
+        const relPath = reqUrl.searchParams.get("path") || "";
+        if (!relPath.trim()) {
+          sendJson(res, 400, { error: "Query parameter 'path' is required." });
+          return;
+        }
+        const filePath = await resolveSafePath(mcpHost.workspaceRoot, relPath);
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) {
+          sendJson(res, 400, { error: "Target path is not a file." });
+          return;
+        }
+        const content = await fs.promises.readFile(filePath, "utf-8");
+        sendJson(res, 200, {
+          path: relPath,
+          size: stat.size,
+          content: content.slice(0, 512 * 1024),
+        });
+      } catch (err) {
+        if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+          sendJson(res, 404, { error: "File not found." });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return;
+    }
+
     // Standard MCP JSON-RPC 2.0 endpoint
     if (req.method === "POST" && reqUrl.pathname === "/mcp") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       let body;
       try {
         body = await readJsonBody(req);
@@ -189,17 +395,26 @@ export function createBridgeServer(options = {}) {
           sendJsonRpcError(res, id, -32602, "Invalid params: missing tool name");
           return;
         }
+        const abortController = new AbortController();
+        const onClose = () => abortController.abort();
+        res.on("close", onClose);
         try {
-          const text = await mcpHost.callTool(toolName, params?.arguments || {});
-          sendJsonRpcResult(res, id, {
-            content: [{ type: "text", text: String(text) }],
-            isError: false,
-          });
+          const text = await mcpHost.callTool(toolName, params?.arguments || {}, abortController.signal);
+          if (!res.writableEnded) {
+            sendJsonRpcResult(res, id, {
+              content: [{ type: "text", text: String(text) }],
+              isError: false,
+            });
+          }
         } catch (err) {
-          sendJsonRpcResult(res, id, {
-            content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
-            isError: true,
-          });
+          if (!res.writableEnded) {
+            sendJsonRpcResult(res, id, {
+              content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+              isError: true,
+            });
+          }
+        } finally {
+          res.off("close", onClose);
         }
         return;
       }
@@ -215,23 +430,39 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/mcp/servers/reload") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       await mcpHost.loadAndConnect();
       sendJson(res, 200, { servers: mcpHost.getServersStatus() });
       return;
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/mcp/servers/toggle") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       try {
         const body = await readJsonBody(req);
         await mcpHost.toggleServer(String(body.name || ""), Boolean(body.disabled));
         sendJson(res, 200, { servers: mcpHost.getServersStatus() });
       } catch (err) {
-        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+          sendJson(res, 404, { error: "File not found." });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
       }
       return;
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/mcp/servers/add") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       try {
         const body = await readJsonBody(req);
         const name = String(body.name || "").trim();
@@ -246,7 +477,11 @@ export function createBridgeServer(options = {}) {
         );
         sendJson(res, 200, { servers: mcpHost.getServersStatus() });
       } catch (err) {
-        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+          sendJson(res, 404, { error: "File not found." });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
       }
       return;
     }
@@ -258,12 +493,29 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/mcp/call") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
+      const abortController = new AbortController();
+      const onClose = () => abortController.abort();
+      res.on("close", onClose);
       try {
         const body = await readJsonBody(req);
-        const content = await mcpHost.callTool(String(body.name || ""), body.arguments || {});
-        sendJson(res, 200, { content });
+        const content = await mcpHost.callTool(
+          String(body.name || ""),
+          body.arguments || {},
+          abortController.signal,
+        );
+        if (!res.writableEnded) {
+          sendJson(res, 200, { content });
+        }
       } catch (err) {
-        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        if (!res.writableEnded) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        res.off("close", onClose);
       }
       return;
     }
@@ -308,7 +560,9 @@ export function createBridgeServer(options = {}) {
             generationConfig: { temperature },
           };
         } else {
-          upstreamUrl = `${ollamaBaseUrl}/api/chat`;
+          const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+          const { ollamaUrl } = await discoverOllama(override);
+          upstreamUrl = `${ollamaUrl}/api/chat`;
           upstreamBody = { model, messages, stream: true, options: { temperature } };
         }
 
@@ -403,10 +657,10 @@ export function createBridgeServer(options = {}) {
       await fs.promises.mkdir(stateDir, { recursive: true });
       await fs.promises.writeFile(
         discoveryFile,
-        JSON.stringify({ port: boundPort, host, pid: process.pid, provider }, null, 2),
+        JSON.stringify({ port: boundPort, host, pid: process.pid, provider, token: authToken }, null, 2),
         "utf-8",
       );
-      return { port: boundPort, host, discoveryFile };
+      return { port: boundPort, host, discoveryFile, token: authToken };
     },
     async stop() {
       await mcpHost.closeAll();
@@ -420,10 +674,14 @@ export function createBridgeServer(options = {}) {
   };
 }
 
-const isMain =
-  process.argv[1] &&
+const isBunMain =
+  Boolean(process.versions?.bun) &&
+  (Boolean(import.meta.main) || String(process.argv[1] || "").includes("$bunfs"));
+const isNodeMain =
+  Boolean(process.argv[1]) &&
   path.resolve(process.argv[1]) ===
     path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+const isMain = isBunMain || isNodeMain || process.env.FORGE_BRIDGE_AUTOSTART === "1";
 if (isMain) {
   const bridge = createBridgeServer();
   bridge.start().then(({ port, host }) => {
