@@ -22,7 +22,7 @@ const DEFAULT_WIN_URL =
 
 const DEFAULT_WIN_SHA256 =
   import.meta.env.VITE_FORGE_WIN_SHA256 ||
-  "8e4d7007522231fd34a80732fa87e53fdf0f820576d53b825f739e0fff3f5532";
+  "bff29718d0ac033652c8ae2cafe2e82c9d2c89a7535d0a6e93c8ce3ae50f90d2";
 
 export const RELEASES: Record<TargetOS, ReleaseArtifact> = {
   windows: {
@@ -30,7 +30,7 @@ export const RELEASES: Record<TargetOS, ReleaseArtifact> = {
     label: "Windows",
     icon: "⊞",
     version: VERSION,
-    sizeLabel: "41.55 MB",
+    sizeLabel: "41.23 MB",
     filename: WIN_FILENAME,
     downloadUrl: DEFAULT_WIN_URL,
     sha256: DEFAULT_WIN_SHA256,
