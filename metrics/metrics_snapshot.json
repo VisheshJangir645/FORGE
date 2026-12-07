@@ -1,12 +1,12 @@
 {
-  "generated_utc": "2026-12-07T07:42:01.780349+00:00",
+  "generated_utc": "2026-12-07T10:13:50.487137+00:00",
   "git": {
-    "commit_count": 6,
-    "latest_hash": "aaacd62",
-    "latest_timestamp": "2026-12-07T13:11:54+05:30",
+    "commit_count": 9,
+    "latest_hash": "5af5c52",
+    "latest_timestamp": "2026-12-07T15:43:50+05:30",
     "span_start": "2026-12-07",
     "span_end": "2026-12-07",
-    "working_tree_dirty_count": 3
+    "working_tree_dirty_count": 22
   },
   "inventory": {
     "rows": [
@@ -37,8 +37,8 @@
       {
         "group": "Web Download Page (web frontend/app)",
         "files": 26,
-        "total_lines": 2095,
-        "non_empty_lines": 2030
+        "total_lines": 2103,
+        "non_empty_lines": 2038
       },
       {
         "group": "VS Code Extension (vscode-extension/src)",
@@ -49,8 +49,8 @@
       {
         "group": "Test Suites & Mocks (tests/)",
         "files": 15,
-        "total_lines": 2219,
-        "non_empty_lines": 2013
+        "total_lines": 2222,
+        "non_empty_lines": 2016
       },
       {
         "group": "Root Config & Docs",
@@ -60,20 +60,20 @@
       }
     ],
     "total_files": 116,
-    "total_lines": 21646,
-    "total_non_empty_lines": 20680,
+    "total_lines": 21657,
+    "total_non_empty_lines": 20691,
     "top_extensions": [
       [
         ".json",
-        5968
+        5974
       ],
       [
         ".ts",
-        5336
+        5341
       ],
       [
         ".tsx",
-        4101
+        4107
       ],
       [
         ".css",
@@ -89,7 +89,7 @@
       ],
       [
         ".yml",
-        203
+        213
       ],
       [
         ".js",
@@ -120,15 +120,15 @@
         "passed": 46,
         "failed": 0,
         "expects": 186,
-        "duration_s": 0.2217,
+        "duration_s": 0.1834,
         "status": "PASS"
       },
       {
         "name": "Cohesion & Stress (bun test tests/integration)",
         "passed": 6,
         "failed": 0,
-        "expects": 71,
-        "duration_s": 0.7271,
+        "expects": 74,
+        "duration_s": 0.6431,
         "status": "PASS"
       },
       {
@@ -136,7 +136,7 @@
         "passed": 5,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.232,
+        "duration_s": 0.2252,
         "status": "PASS"
       },
       {
@@ -144,31 +144,31 @@
         "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 1.6599,
+        "duration_s": 1.6918,
         "status": "PASS"
       },
       {
         "name": "FORGE Typecheck & Lint (tsc + eslint)",
-        "passed": 2,
-        "failed": 0,
+        "passed": 1,
+        "failed": 1,
         "expects": 0,
-        "duration_s": 5.1074,
-        "status": "PASS"
+        "duration_s": 4.8975,
+        "status": "FAIL"
       },
       {
         "name": "Web Download Site (tsc + eslint)",
-        "passed": 2,
-        "failed": 0,
+        "passed": 1,
+        "failed": 1,
         "expects": 0,
-        "duration_s": 7.0328,
-        "status": "PASS"
+        "duration_s": 3.2877,
+        "status": "FAIL"
       },
       {
         "name": "VS Code Ext Typecheck (tsc --noEmit)",
         "passed": 1,
         "failed": 0,
         "expects": 0,
-        "duration_s": 2.125,
+        "duration_s": 1.7815,
         "status": "PASS"
       },
       {
@@ -176,7 +176,7 @@
         "passed": 4,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.0784,
+        "duration_s": 0.087,
         "status": "PASS"
       },
       {
@@ -184,7 +184,7 @@
         "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 2.9567,
+        "duration_s": 2.644,
         "status": "PASS"
       }
     ],
@@ -192,36 +192,36 @@
     "node_passed": 11,
     "total_js_tests_passed": 63,
     "total_js_tests_failed": 0,
-    "bun_expects": 257
+    "bun_expects": 260
   },
   "benchmarks": {
     "payload_parse_rows": 10000,
-    "payload_parse_duration_s": 0.0037,
-    "payload_parse_rows_per_sec": 2729928.2,
+    "payload_parse_duration_s": 0.0038,
+    "payload_parse_rows_per_sec": 2652308.8,
     "latencies": [
       {
         "endpoint": "GET /api/tags",
-        "mean_ms": 22.91,
-        "p50_ms": 0.93,
-        "p95_ms": 288.11
+        "mean_ms": 19.55,
+        "p50_ms": 13.58,
+        "p95_ms": 162.36
       },
       {
         "endpoint": "POST /api/chat",
-        "mean_ms": 8.74,
-        "p50_ms": 12.06,
-        "p95_ms": 18.7
+        "mean_ms": 11.14,
+        "p50_ms": 15.8,
+        "p95_ms": 23.7
       },
       {
         "endpoint": "POST /generate",
-        "mean_ms": 2.78,
-        "p50_ms": 0.82,
-        "p95_ms": 15.64
+        "mean_ms": 13.14,
+        "p50_ms": 15.45,
+        "p95_ms": 24.23
       },
       {
         "endpoint": "POST /chat/completions",
-        "mean_ms": 6.8,
-        "p50_ms": 1.21,
-        "p95_ms": 20.0
+        "mean_ms": 12.11,
+        "p50_ms": 15.42,
+        "p95_ms": 24.23
       }
     ]
   },
@@ -229,7 +229,7 @@
     "wrangler_present": true,
     "migrations": [],
     "client_file_count": 2,
-    "client_bytes": 751003,
+    "client_bytes": 751221,
     "server_bytes": 4368,
     "vscode_ext_js_bytes": 19717
   }
