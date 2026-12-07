@@ -2,8 +2,8 @@
 ; Sets up ONLY the FORGE application state directory and optional local Ollama runtime.
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; 1. Create ~/.code-assistant state directory for bridge discovery
-  nsExec::ExecToLog 'cmd.exe /c if not exist "%USERPROFILE%\.code-assistant" mkdir "%USERPROFILE%\.code-assistant"'
+  ; 1. Create ~/.forge state directory for bridge discovery
+  nsExec::ExecToLog 'cmd.exe /c if not exist "%USERPROFILE%\.forge" mkdir "%USERPROFILE%\.forge"'
 
   ; 2. Check if Ollama is already installed; if not, offer/run winget or official installer
   nsExec::ExecToStack 'where ollama'

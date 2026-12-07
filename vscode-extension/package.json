@@ -3,7 +3,7 @@
   "displayName": "FORGE",
   "description": "FORGE — Dynamic, multi-provider AI coding assistant for VS Code",
   "version": "1.0.0",
-  "publisher": "code-assistant-dev",
+  "publisher": "forge-dev",
   "repository": {
     "type": "git",
     "url": ""
@@ -41,7 +41,7 @@
         "assistant.serverPort": {
           "type": "number",
           "default": 4571,
-          "description": "Port number of the local bridge server (auto-discovered from ~/.code-assistant/server.json if unchanged)."
+          "description": "Port number of the local bridge server (auto-discovered from ~/.forge/server.json if unchanged)."
         },
         "assistant.ollamaBaseUrl": {
           "type": "string",

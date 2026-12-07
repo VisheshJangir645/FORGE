@@ -10,7 +10,7 @@ A modular, local-first, multi-provider AI coding assistant workspace featuring a
    - **Developer UX**: `ModelPicker`, `ToolTimeline`, `CommandPalette` (`Ctrl/Cmd+K`), `FileViewerModal` with line diff preview, `ToastStack`, and streaming Markdown/code-card rendering.
 2. **Local Bridge & MCP Host (`bridge/`)**: Node.js HTTP server (`bridge/server.mjs`) and MCP host (`bridge/mcpHost.mjs`) providing:
    - Built-in workspace tools (`git_status`, `read_workspace_file`, `list_workspace_dir`, `search_workspace_files`, `write_workspace_file`, `edit_workspace_file`, `delete_workspace_file`, `run_workspace_command`).
-   - External stdio & HTTP MCP server management via `.mcp.json` / `~/.code-assistant/mcp.json` and JSON-RPC 2.0 `/mcp`.
+   - External stdio & HTTP MCP server management via `.mcp.json` / `~/.forge/mcp.json` and JSON-RPC 2.0 `/mcp`.
    - Dynamic Ollama discovery/proxy (`/api/ollama/discover`, `/api/tags`, `/api/chat`) and `/generate` streaming endpoint.
 3. **Desktop App (`src-tauri/`)**: Tauri v2 Windows desktop shell bundling the FORGE UI and compiled `bridge` sidecar.
 4. **VS Code Extension (`vscode-extension/`)**: Native editor extension supporting `auto` (bridge + Ollama fallback), `bridge`, `ollama`, and `openai-compatible` providers, with live-streaming Diff Preview, `Explain`, `Refactor`, `Fix Diagnostics`, and custom prompt presets.

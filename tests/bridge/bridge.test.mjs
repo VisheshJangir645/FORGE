@@ -202,8 +202,8 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
     assert.equal(stdioEntry.transport, "stdio");
   } finally {
     await bridge.stop();
-    await fs.promises.rm(tmpWorkspace, { recursive: true, force: true });
-    await fs.promises.rm(tmpStateDir, { recursive: true, force: true });
+    await fs.promises.rm(tmpWorkspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await fs.promises.rm(tmpStateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 

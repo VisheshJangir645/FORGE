@@ -157,8 +157,9 @@ export function createBridgeServer(options = {}) {
   const workspaceRoot = options.workspaceRoot || process.env.MCP_WORKSPACE_ROOT || process.cwd();
   const stateDir =
     options.stateDir ||
+    process.env.FORGE_HOME ||
     process.env.CODE_ASSISTANT_HOME ||
-    path.join(os.homedir(), ".code-assistant");
+    path.join(os.homedir(), ".forge");
   const discoveryFile = path.join(stateDir, "server.json");
   const authToken =
     options.authToken ||

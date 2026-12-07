@@ -28,14 +28,16 @@ function resolveBridgeUrl(config: vscode.WorkspaceConfiguration): string {
         return `${host}:${config.get<number>('serverPort', 4571)}`;
     }
 
-    try {
-        const discoveryPath = join(homedir(), '.code-assistant', 'server.json');
-        const data = JSON.parse(readFileSync(discoveryPath, 'utf-8'));
-        if (typeof data.port === 'number' && data.port > 0) {
-            return `${host}:${data.port}`;
+    for (const dirName of ['.forge', '.code-assistant']) {
+        try {
+            const discoveryPath = join(homedir(), dirName, 'server.json');
+            const data = JSON.parse(readFileSync(discoveryPath, 'utf-8'));
+            if (typeof data.port === 'number' && data.port > 0) {
+                return `${host}:${data.port}`;
+            }
+        } catch {
+            // Try next discovery location or fall back to configured default port
         }
-    } catch {
-        // Fall back to configured default port
     }
     return `${host}:${config.get<number>('serverPort', 4571)}`;
 }

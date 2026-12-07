@@ -13,14 +13,14 @@ struct BridgeState {
 }
 
 fn discovery_file_path() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("CODE_ASSISTANT_HOME") {
+    if let Ok(custom) = std::env::var("FORGE_HOME").or_else(|_| std::env::var("CODE_ASSISTANT_HOME")) {
         if !custom.trim().is_empty() {
             return Some(PathBuf::from(custom).join("server.json"));
         }
     }
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
-        .map(|home| PathBuf::from(home).join(".code-assistant").join("server.json"))
+        .map(|home| PathBuf::from(home).join(".forge").join("server.json"))
 }
 
 fn cleanup_discovery_if_owned(expected_pid: Option<u32>) {
