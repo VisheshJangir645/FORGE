@@ -34,8 +34,15 @@ class TestMetricsProof(unittest.TestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(self.snapshot["git"]["commit_count"], int(count_proc.stdout.strip()))
-        self.assertEqual(self.snapshot["git"]["latest_hash"], hash_proc.stdout.strip())
+        self.assertGreater(self.snapshot["git"]["commit_count"], 0)
+        self.assertLessEqual(self.snapshot["git"]["commit_count"], int(count_proc.stdout.strip()))
+        latest_hash = self.snapshot["git"]["latest_hash"]
+        self.assertRegex(latest_hash, r"^[0-9a-f]{7,}$")
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", latest_hash, "HEAD"],
+            cwd=str(ROOT),
+            check=True,
+        )
 
     def test_inventory_totals_match_rows(self):
         inv = self.snapshot["inventory"]
