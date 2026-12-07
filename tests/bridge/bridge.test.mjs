@@ -41,9 +41,11 @@ test("bridge server exposes /health, /mcp/tools, /mcp/call, and streams /generat
   });
 
   try {
-    const { port, discoveryFile } = await bridge.start();
+    const { port, discoveryFile, token } = await bridge.start();
     const discovery = JSON.parse(await fs.promises.readFile(discoveryFile, "utf-8"));
     assert.equal(discovery.port, port);
+    assert.equal(discovery.token, token);
+    const authHeaders = { "Content-Type": "application/json", "X-Forge-Token": token };
 
     const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
     assert.equal(healthRes.status, 200);
@@ -57,7 +59,7 @@ test("bridge server exposes /health, /mcp/tools, /mcp/call, and streams /generat
 
     const chatRes = await fetch(`http://127.0.0.1:${port}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ model: "qwen3-coder:30b", messages: [] }),
     });
     assert.equal(chatRes.status, 200);
@@ -70,7 +72,7 @@ test("bridge server exposes /health, /mcp/tools, /mcp/call, and streams /generat
 
     const callRes = await fetch(`http://127.0.0.1:${port}/mcp/call`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ name: "read_workspace_file", arguments: { path: "package.json" } }),
     });
     const callData = await callRes.json();
@@ -79,14 +81,14 @@ test("bridge server exposes /health, /mcp/tools, /mcp/call, and streams /generat
 
     const escapeRes = await fetch(`http://127.0.0.1:${port}/mcp/call`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ name: "read_workspace_file", arguments: { path: "../../etc/passwd" } }),
     });
     assert.equal(escapeRes.status, 400);
 
     const genRes = await fetch(`http://127.0.0.1:${port}/generate`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ instruction: "declare a", fileContext: "", mode: "edit" }),
     });
     assert.equal(genRes.status, 200);
@@ -147,13 +149,14 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
   });
 
   try {
-    const { port } = await bridge.start();
+    const { port, token } = await bridge.start();
     const base = `http://127.0.0.1:${port}`;
+    const mcpHeaders = { "Content-Type": "application/json", "X-Forge-Token": token };
 
     // 1. Standard JSON-RPC 2.0 initialize
     const initRes = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: mcpHeaders,
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -166,7 +169,7 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
     // 2. tools/list includes both built-in and namespaced stdio tool
     const listRes = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: mcpHeaders,
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
     }).then((r) => r.json());
     const toolNames = listRes.result.tools.map((t) => t.name);
@@ -176,7 +179,7 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
     // 3. tools/call invokes the spawned stdio child process
     const callRes = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: mcpHeaders,
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 3,
@@ -190,7 +193,7 @@ test("bridge server speaks JSON-RPC 2.0 /mcp and spawns stdio MCP servers from .
     // 4. Unknown JSON-RPC method returns -32601
     const unknownRes = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: mcpHeaders,
       body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "unknown/method", params: {} }),
     }).then((r) => r.json());
     assert.equal(unknownRes.error.code, -32601);
@@ -308,13 +311,23 @@ test("bridge enforces CORS origin allowlist, X-Forge-Token, workspace switching,
     });
     assert.equal(badOrigin.status, 403);
 
-    // 2. Missing X-Forge-Token rejected with 401 on mutating/MCP endpoints
+    // 2. Missing X-Forge-Token rejected with 401 on mutating/MCP/workspace/generate endpoints
     const unauth = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
     assert.equal(unauth.status, 401);
+    assert.equal((await fetch(`${base}/workspace/files`)).status, 401);
+    assert.equal((await fetch(`${base}/workspace/file?path=README.md`)).status, 401);
+    assert.equal(
+      (await fetch(`${base}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction: "hi" }),
+      })).status,
+      401,
+    );
 
     // 3. Reject filesystem root on POST /workspace/root
     const rootReject = await fetch(`${base}/workspace/root`, {
@@ -384,11 +397,11 @@ test("bridge enforces CORS origin allowlist, X-Forge-Token, workspace switching,
     assert.ok(searchRes.content[0].text.includes("src/app.js:2:"));
 
     // 6. GET /workspace/files and GET /workspace/file
-    const filesList = await fetch(`${base}/workspace/files`).then((r) => r.json());
+    const filesList = await fetch(`${base}/workspace/files`, { headers: authHeaders }).then((r) => r.json());
     assert.ok(filesList.files.some((f) => f.path === "src/app.js"));
-    const fileRead = await fetch(`${base}/workspace/file?path=${encodeURIComponent("src/app.js")}`).then((r) =>
-      r.json(),
-    );
+    const fileRead = await fetch(`${base}/workspace/file?path=${encodeURIComponent("src/app.js")}`, {
+      headers: authHeaders,
+    }).then((r) => r.json());
     assert.equal(fileRead.content, "const a = 1;\r\nconst b = 42;\r\n");
 
     // 7. run_workspace_command
@@ -434,11 +447,13 @@ test("bridge enforces CORS origin allowlist, X-Forge-Token, workspace switching,
     // 9. GET /workspace/file rejects path traversal (400) and returns 404 for missing files
     const traversalRead = await fetch(
       `${base}/workspace/file?path=${encodeURIComponent("../../package.json")}`,
+      { headers: authHeaders },
     );
     assert.equal(traversalRead.status, 400);
 
     const missingRead = await fetch(
       `${base}/workspace/file?path=${encodeURIComponent("does-not-exist.txt")}`,
+      { headers: authHeaders },
     );
     assert.equal(missingRead.status, 404);
 

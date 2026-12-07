@@ -21,14 +21,14 @@ class TestMetricsProof(unittest.TestCase):
             self.assertIn(key, self.snapshot)
 
         count_proc = subprocess.run(
-            ["git", "rev-list", "--count", "HEAD"],
+            ["git", "rev-list", "--count", "HEAD", "--", ".", ":(exclude)metrics"],
             cwd=str(ROOT),
             capture_output=True,
             text=True,
             check=True,
         )
         hash_proc = subprocess.run(
-            ["git", "log", "-n", "1", "--format=%h"],
+            ["git", "log", "-n", "1", "--format=%h", "--", ".", ":(exclude)metrics"],
             cwd=str(ROOT),
             capture_output=True,
             text=True,

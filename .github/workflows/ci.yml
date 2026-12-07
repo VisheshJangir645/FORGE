@@ -40,9 +40,12 @@ jobs:
         working-directory: vscode-extension
         run: npm ci
 
-      - name: Compile VS Code extension
+      - name: Compile & package smoke-check VS Code extension
         working-directory: vscode-extension
-        run: npm run compile
+        run: |
+          npm run compile
+          npx --yes @vscode/vsce package --no-dependencies
+          npx --yes @vscode/vsce ls
 
       - name: Typecheck, lint, and build web frontend
         working-directory: "web frontend/app"
@@ -59,7 +62,30 @@ jobs:
           bun run build
           bun run build:desktop
 
-      - name: Run unit, integration, extension, bridge & Python tests
+      - name: Run unit, integration, extension, bridge, Python & metrics tests
         run: |
           bun run test
           python -m unittest discover -s tests/python -v
+          python -m unittest discover -s metrics/tests -v
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        working-directory: frontend/app
+        run: bun install --frozen-lockfile
+
+      - name: Build desktop frontend & bridge sidecar
+        run: |
+          bun run --cwd frontend/app build:desktop
+          bun run desktop:bridge
+
+      - name: Cargo check Tauri desktop shell
+        working-directory: src-tauri
+        run: cargo check

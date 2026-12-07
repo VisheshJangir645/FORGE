@@ -35,9 +35,30 @@ fn cleanup_discovery_if_owned(expected_pid: Option<u32>) {
     }
 }
 
+#[derive(serde::Serialize)]
+struct BridgeClientConfig {
+    url: String,
+    token: String,
+}
+
+#[tauri::command]
+fn get_bridge_config() -> Option<BridgeClientConfig> {
+    let path = discovery_file_path()?;
+    let content = fs::read_to_string(path).ok()?;
+    let data: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let port = data.get("port")?.as_u64()?;
+    let host = data.get("host").and_then(|v| v.as_str()).unwrap_or("127.0.0.1");
+    let token = data.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    Some(BridgeClientConfig {
+        url: format!("http://{host}:{port}"),
+        token,
+    })
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![get_bridge_config])
         .manage(BridgeState {
             child: Mutex::new(None),
             pid: Mutex::new(None),

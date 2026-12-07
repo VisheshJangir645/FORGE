@@ -6,7 +6,7 @@
   "publisher": "forge-dev",
   "repository": {
     "type": "git",
-    "url": ""
+    "url": "https://github.com/VisheshJangir645/FORGE.git"
   },
   "engines": {
     "vscode": "^1.80.0"

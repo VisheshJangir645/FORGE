@@ -48,6 +48,17 @@ export function normalizeOllamaUrl(raw) {
   }
 }
 
+function isLoopbackOllamaUrl(raw) {
+  const norm = normalizeOllamaUrl(raw);
+  if (!norm) return false;
+  try {
+    const u = new URL(norm);
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function buildOllamaCandidates({ configuredUrl, overrideUrl, includeCommonPorts = true }) {
   const seen = new Set();
   const add = (val) => {
@@ -166,12 +177,8 @@ export function createBridgeServer(options = {}) {
     process.env.BRIDGE_AUTH_TOKEN ||
     crypto.randomBytes(24).toString("hex");
   const requireAuthToken =
-    Boolean(
-      options.requireAuthToken ||
-        options.authToken ||
-        process.env.BRIDGE_AUTH_TOKEN ||
-        process.env.BRIDGE_REQUIRE_TOKEN === "1",
-    ) && process.env.BRIDGE_ALLOW_UNAUTHENTICATED !== "1";
+    options.requireAuthToken !== false &&
+    process.env.BRIDGE_ALLOW_UNAUTHENTICATED !== "1";
 
   const isAuthorized = (req) => {
     if (!requireAuthToken) return true;
@@ -208,7 +215,8 @@ export function createBridgeServer(options = {}) {
 
     if (req.method === "GET" && reqUrl.pathname === "/api/ollama/discover") {
       try {
-        const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const rawOverride = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const override = rawOverride && (!isAuthorized(req) && !isLoopbackOllamaUrl(rawOverride)) ? "" : rawOverride;
         const found = await discoverOllama(override);
         sendJson(res, 200, {
           ok: true,
@@ -223,7 +231,8 @@ export function createBridgeServer(options = {}) {
 
     if (req.method === "GET" && reqUrl.pathname === "/api/tags") {
       try {
-        const override = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const rawOverride = typeof req.headers["x-ollama-url"] === "string" ? req.headers["x-ollama-url"] : "";
+        const override = rawOverride && (!isAuthorized(req) && !isLoopbackOllamaUrl(rawOverride)) ? "" : rawOverride;
         const found = await discoverOllama(override);
         if (found.raw) {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -242,6 +251,10 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/api/chat") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       const abortController = new AbortController();
       const onClose = () => abortController.abort();
       res.on("close", onClose);
@@ -307,6 +320,10 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "GET" && reqUrl.pathname === "/workspace/files") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       try {
         const files = await listWorkspaceFilesMetadata(mcpHost.workspaceRoot, { limit: 200 });
         sendJson(res, 200, { root: mcpHost.workspaceRoot, files });
@@ -317,6 +334,10 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "GET" && reqUrl.pathname === "/workspace/file") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       try {
         const relPath = reqUrl.searchParams.get("path") || "";
         if (!relPath.trim()) {
@@ -522,6 +543,10 @@ export function createBridgeServer(options = {}) {
     }
 
     if (req.method === "POST" && reqUrl.pathname === "/generate") {
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid X-Forge-Token." });
+        return;
+      }
       const abortController = new AbortController();
       const onClose = () => abortController.abort();
       res.on("close", onClose);

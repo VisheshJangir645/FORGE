@@ -31,10 +31,21 @@ function getInitialDesktopMcpUrl(): string {
   return "";
 }
 
+function getInitialDesktopBridgeToken(): string {
+  if (typeof window !== "undefined") {
+    const injected = (window as { __FORGE_BRIDGE_TOKEN__?: unknown }).__FORGE_BRIDGE_TOKEN__;
+    if (typeof injected === "string" && injected.trim()) {
+      return injected.trim();
+    }
+  }
+  return "";
+}
+
 export function useForgeSettings() {
   const [settings, setSettings] = useState<ForgeSettings>(() => ({
     ...DEFAULT_FORGE_SETTINGS,
     mcpProxyUrl: getInitialDesktopMcpUrl(),
+    bridgeToken: getInitialDesktopBridgeToken(),
   }));
   const [hydrated, setHydrated] = useState(false);
 
@@ -46,10 +57,12 @@ export function useForgeSettings() {
         const parsed = JSON.parse(raw);
         const rememberApiKey = Boolean(parsed.rememberApiKey);
         const parsedMcpUrl = typeof parsed.mcpProxyUrl === "string" ? parsed.mcpProxyUrl : "";
+        const parsedBridgeToken = typeof parsed.bridgeToken === "string" ? parsed.bridgeToken : "";
         setSettings({
           ...DEFAULT_FORGE_SETTINGS,
           ...parsed,
           mcpProxyUrl: parsedMcpUrl || getInitialDesktopMcpUrl(),
+          bridgeToken: parsedBridgeToken || getInitialDesktopBridgeToken(),
           rememberApiKey,
           apiKey: rememberApiKey
             ? typeof parsed.apiKey === "string"

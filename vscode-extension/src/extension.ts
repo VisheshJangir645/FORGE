@@ -19,27 +19,32 @@ interface CustomPromptPreset {
 
 let previewIdCounter = 0;
 
-function resolveBridgeUrl(config: vscode.WorkspaceConfiguration): string {
+interface BridgeConfig {
+    url: string;
+    token: string;
+}
+
+function resolveBridgeConfig(config: vscode.WorkspaceConfiguration): BridgeConfig {
     const host = config.get<string>('bridgeHost', 'http://127.0.0.1').replace(/\/$/, '');
     const inspected = config.inspect<number>('serverPort');
     const hasExplicitSetting = inspected?.globalValue !== undefined || inspected?.workspaceValue !== undefined;
-
-    if (hasExplicitSetting) {
-        return `${host}:${config.get<number>('serverPort', 4571)}`;
-    }
 
     for (const dirName of ['.forge', '.code-assistant']) {
         try {
             const discoveryPath = join(homedir(), dirName, 'server.json');
             const data = JSON.parse(readFileSync(discoveryPath, 'utf-8'));
+            const token = typeof data.token === 'string' ? data.token : '';
+            if (hasExplicitSetting) {
+                return { url: `${host}:${config.get<number>('serverPort', 4571)}`, token };
+            }
             if (typeof data.port === 'number' && data.port > 0) {
-                return `${host}:${data.port}`;
+                return { url: `${host}:${data.port}`, token };
             }
         } catch {
             // Try next discovery location or fall back to configured default port
         }
     }
-    return `${host}:${config.get<number>('serverPort', 4571)}`;
+    return { url: `${host}:${config.get<number>('serverPort', 4571)}`, token: '' };
 }
 
 async function resolveOllamaModel(baseUrl: string, configuredModel: string): Promise<string> {
@@ -135,7 +140,7 @@ export function activate(context: vscode.ExtensionContext) {
     ): Promise<void> => {
         const config = vscode.workspace.getConfiguration('assistant');
         const provider = config.get<ProviderMode>('provider', 'auto');
-        const bridgeUrl = resolveBridgeUrl(config);
+        const bridge = resolveBridgeConfig(config);
         const ollamaUrl = config.get<string>('ollamaBaseUrl', 'http://localhost:11434').replace(/\/$/, '');
         const apiBaseUrl = config.get<string>('apiBaseUrl', '').replace(/\/$/, '');
         const apiKey = config.get<string>('apiKey', '');
@@ -147,10 +152,14 @@ export function activate(context: vscode.ExtensionContext) {
             : `You are an expert technical assistant. Analyze the provided ${language || 'source'} context and answer clearly in Markdown.`;
 
         const tryBridge = async () => {
-            outputChannel.appendLine(`[Bridge] POST ${bridgeUrl}/generate`);
-            const res = await fetch(`${bridgeUrl}/generate`, {
+            outputChannel.appendLine(`[Bridge] POST ${bridge.url}/generate`);
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (bridge.token) {
+                headers['X-Forge-Token'] = bridge.token;
+            }
+            const res = await fetch(`${bridge.url}/generate`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({ instruction, fileContext, language, mode, model: configuredModel || undefined, temperature }),
                 signal,
             });

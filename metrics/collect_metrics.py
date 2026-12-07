@@ -81,10 +81,10 @@ def run_cmd(cmd: list[str], cwd: Path = ROOT, timeout: int = 60) -> dict:
 
 
 def collect_git_info() -> dict:
-    commits_res = run_cmd(["git", "rev-list", "--count", "HEAD"])
-    latest_res = run_cmd(["git", "log", "-n", "1", "--format=%h|%cI"])
+    commits_res = run_cmd(["git", "rev-list", "--count", "HEAD", "--", ".", ":(exclude)metrics"])
+    latest_res = run_cmd(["git", "log", "-n", "1", "--format=%h|%cI", "--", ".", ":(exclude)metrics"])
     first_res = run_cmd(["git", "log", "--reverse", "-n", "1", "--format=%cs"])
-    last_date_res = run_cmd(["git", "log", "-n", "1", "--format=%cs"])
+    last_date_res = run_cmd(["git", "log", "-n", "1", "--format=%cs", "--", ".", ":(exclude)metrics"])
     status_res = run_cmd(["git", "status", "--porcelain"])
 
     latest_hash, latest_date = ("unknown", "unknown")
