@@ -12,15 +12,17 @@ export interface ReleaseArtifact {
   steps: string[];
 }
 
+const VERSION = import.meta.env.VITE_FORGE_VERSION || "v0.1.0";
+const CLEAN_VERSION = VERSION.replace(/^v/, "");
+const WIN_FILENAME = `FORGE_${CLEAN_VERSION}_x64-setup.exe`;
+
 const DEFAULT_WIN_URL =
   import.meta.env.VITE_FORGE_WIN_URL ||
-  "https://d2ol7oe51mr4n9.cloudfront.net/user_3JeCwhwyibsDETsSKoIFPErjpz3/ff098a8c-49b4-4e25-bb59-7f0293b6d787.zip";
+  `https://github.com/VisheshJangir645/FORGE/releases/download/${VERSION}/${WIN_FILENAME}`;
 
 const DEFAULT_WIN_SHA256 =
   import.meta.env.VITE_FORGE_WIN_SHA256 ||
-  "2ffb8369c4f4af502b480b9347c99d8c2c6c8a2c06f56a6a6ac08838a54a4719";
-
-const VERSION = import.meta.env.VITE_FORGE_VERSION || "v0.1.0";
+  "8e4d7007522231fd34a80732fa87e53fdf0f820576d53b825f739e0fff3f5532";
 
 export const RELEASES: Record<TargetOS, ReleaseArtifact> = {
   windows: {
@@ -28,12 +30,12 @@ export const RELEASES: Record<TargetOS, ReleaseArtifact> = {
     label: "Windows",
     icon: "⊞",
     version: VERSION,
-    sizeLabel: "41.95 MB",
-    filename: "FORGE_0.1.0_x64-setup.exe",
+    sizeLabel: "41.55 MB",
+    filename: WIN_FILENAME,
     downloadUrl: DEFAULT_WIN_URL,
     sha256: DEFAULT_WIN_SHA256,
     steps: [
-      "Run FORGE_0.1.0_x64-setup.exe to install FORGE and its local bridge.",
+      `Run ${WIN_FILENAME} to install FORGE and its local bridge (if SmartScreen appears, click More info → Run anyway).`,
       "Accept the optional Ollama prompt (or configure Gemini / OpenAI-compatible in Settings).",
       "Launch FORGE from the Start Menu or Desktop shortcut.",
     ],
@@ -73,12 +75,12 @@ export const RELEASES: Record<TargetOS, ReleaseArtifact> = {
     label: "VS Code",
     icon: "⌘",
     version: "1.0.0",
-    sizeLabel: "10.8 KB",
+    sizeLabel: "11.0 KB",
     filename: "forge-1.0.0.vsix",
     downloadUrl: import.meta.env.VITE_FORGE_VSIX_URL || "/downloads/forge-1.0.0.vsix",
     sha256:
       import.meta.env.VITE_FORGE_VSIX_SHA256 ||
-      "8842d8d459cea64018d34615710425fcff24a135745ee6d8c713a0059efc023e",
+      "1b7dc6bd41a1356a9917b2c1d6108784da4bce374463512889720ac0468d98aa",
     steps: [
       "Download forge-1.0.0.vsix or install from the VS Code Extensions view.",
       "Run `code --install-extension forge-1.0.0.vsix` in your terminal.",

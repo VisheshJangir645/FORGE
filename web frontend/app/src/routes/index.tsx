@@ -70,7 +70,12 @@ function Index() {
           </p>
           <div className="hero-actions">
             {primaryRelease.downloadUrl && (
-              <a className="download-cta" href={primaryRelease.downloadUrl} download>
+              <a
+                className="download-cta"
+                href={primaryRelease.downloadUrl}
+                download={primaryRelease.filename}
+                rel="noopener noreferrer"
+              >
                 Download FORGE <span className="arrow">↓</span>
               </a>
             )}
@@ -288,7 +293,8 @@ function Index() {
                 <a
                   className="package-download"
                   href={activeRelease.downloadUrl}
-                  download
+                  download={activeRelease.filename}
+                  rel="noopener noreferrer"
                   aria-label={`Download FORGE for ${activeRelease.label}`}
                 >
                   ↓

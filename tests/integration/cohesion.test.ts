@@ -228,6 +228,9 @@ describe('Cross-component cohesion & stress tests', () => {
 
   test('Web frontend download releases & built SSR Worker bundle integration', async () => {
     expect(RELEASES.windows.downloadUrl).toMatch(/^https:\/\//);
+    expect(RELEASES.windows.downloadUrl).toMatch(/\.exe$/i);
+    expect(RELEASES.windows.downloadUrl).toContain(RELEASES.windows.filename);
+    expect(RELEASES.windows.downloadUrl).not.toContain('cloudfront.net');
     expect(RELEASES.windows.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(RELEASES.windows.steps.length).toBeGreaterThanOrEqual(3);
     expect(RELEASES.mac.steps.length).toBeGreaterThanOrEqual(3);
