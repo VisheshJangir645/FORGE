@@ -57,7 +57,7 @@ jobs:
   deploy-workers:
     needs: [build-extension]
     runs-on: ubuntu-latest
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    if: ${{ vars.ENABLE_CLOUDFLARE_DEPLOY == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
