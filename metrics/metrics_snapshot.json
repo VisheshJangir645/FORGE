@@ -1,12 +1,12 @@
 {
-  "generated_utc": "2026-12-04T15:08:51.794286+00:00",
+  "generated_utc": "2026-12-07T07:42:01.780349+00:00",
   "git": {
-    "commit_count": 3,
-    "latest_hash": "22cfc88",
-    "latest_timestamp": "2026-12-02T22:03:17+05:30",
-    "span_start": "2026-12-02",
-    "span_end": "2026-12-02",
-    "working_tree_dirty_count": 44
+    "commit_count": 6,
+    "latest_hash": "aaacd62",
+    "latest_timestamp": "2026-12-07T13:11:54+05:30",
+    "span_start": "2026-12-07",
+    "span_end": "2026-12-07",
+    "working_tree_dirty_count": 3
   },
   "inventory": {
     "rows": [
@@ -18,15 +18,15 @@
       },
       {
         "group": "FORGE App Source (frontend/app/src)",
-        "files": 41,
-        "total_lines": 8517,
-        "non_empty_lines": 8095
+        "files": 42,
+        "total_lines": 8587,
+        "non_empty_lines": 8163
       },
       {
         "group": "Bridge, Shared & Desktop (bridge/, shared/, src-tauri/)",
         "files": 10,
-        "total_lines": 7336,
-        "non_empty_lines": 7201
+        "total_lines": 7362,
+        "non_empty_lines": 7226
       },
       {
         "group": "FORGE Config (frontend/app)",
@@ -37,31 +37,31 @@
       {
         "group": "Web Download Page (web frontend/app)",
         "files": 26,
-        "total_lines": 2093,
-        "non_empty_lines": 2028
+        "total_lines": 2095,
+        "non_empty_lines": 2030
       },
       {
         "group": "VS Code Extension (vscode-extension/src)",
         "files": 2,
-        "total_lines": 586,
-        "non_empty_lines": 531
+        "total_lines": 597,
+        "non_empty_lines": 542
       },
       {
         "group": "Test Suites & Mocks (tests/)",
         "files": 15,
-        "total_lines": 2204,
-        "non_empty_lines": 1998
+        "total_lines": 2219,
+        "non_empty_lines": 2013
       },
       {
         "group": "Root Config & Docs",
         "files": 4,
-        "total_lines": 90,
-        "non_empty_lines": 77
+        "total_lines": 115,
+        "non_empty_lines": 97
       }
     ],
-    "total_files": 115,
-    "total_lines": 21497,
-    "total_non_empty_lines": 20539,
+    "total_files": 116,
+    "total_lines": 21646,
+    "total_non_empty_lines": 20680,
     "top_extensions": [
       [
         ".json",
@@ -69,11 +69,11 @@
       ],
       [
         ".ts",
-        5280
+        5336
       ],
       [
         ".tsx",
-        4074
+        4101
       ],
       [
         ".css",
@@ -81,19 +81,19 @@
       ],
       [
         ".mjs",
-        2472
+        2513
       ],
       [
         ".py",
         397
       ],
       [
-        ".js",
-        156
+        ".yml",
+        203
       ],
       [
-        ".gitignore",
-        108
+        ".js",
+        156
       ]
     ]
   },
@@ -120,7 +120,7 @@
         "passed": 46,
         "failed": 0,
         "expects": 186,
-        "duration_s": 0.1769,
+        "duration_s": 0.2217,
         "status": "PASS"
       },
       {
@@ -128,7 +128,7 @@
         "passed": 6,
         "failed": 0,
         "expects": 71,
-        "duration_s": 0.6261,
+        "duration_s": 0.7271,
         "status": "PASS"
       },
       {
@@ -136,7 +136,7 @@
         "passed": 5,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.2138,
+        "duration_s": 0.232,
         "status": "PASS"
       },
       {
@@ -144,7 +144,7 @@
         "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 1.6255,
+        "duration_s": 1.6599,
         "status": "PASS"
       },
       {
@@ -152,7 +152,7 @@
         "passed": 2,
         "failed": 0,
         "expects": 0,
-        "duration_s": 5.2646,
+        "duration_s": 5.1074,
         "status": "PASS"
       },
       {
@@ -160,7 +160,7 @@
         "passed": 2,
         "failed": 0,
         "expects": 0,
-        "duration_s": 3.5507,
+        "duration_s": 7.0328,
         "status": "PASS"
       },
       {
@@ -168,7 +168,7 @@
         "passed": 1,
         "failed": 0,
         "expects": 0,
-        "duration_s": 1.922,
+        "duration_s": 2.125,
         "status": "PASS"
       },
       {
@@ -176,7 +176,7 @@
         "passed": 4,
         "failed": 0,
         "expects": 0,
-        "duration_s": 0.0734,
+        "duration_s": 0.0784,
         "status": "PASS"
       },
       {
@@ -184,7 +184,7 @@
         "passed": 6,
         "failed": 0,
         "expects": 0,
-        "duration_s": 2.8846,
+        "duration_s": 2.9567,
         "status": "PASS"
       }
     ],
@@ -196,32 +196,32 @@
   },
   "benchmarks": {
     "payload_parse_rows": 10000,
-    "payload_parse_duration_s": 0.0036,
-    "payload_parse_rows_per_sec": 2789711.5,
+    "payload_parse_duration_s": 0.0037,
+    "payload_parse_rows_per_sec": 2729928.2,
     "latencies": [
       {
         "endpoint": "GET /api/tags",
-        "mean_ms": 16.14,
-        "p50_ms": 0.69,
-        "p95_ms": 165.97
+        "mean_ms": 22.91,
+        "p50_ms": 0.93,
+        "p95_ms": 288.11
       },
       {
         "endpoint": "POST /api/chat",
-        "mean_ms": 7.12,
-        "p50_ms": 1.28,
-        "p95_ms": 16.66
+        "mean_ms": 8.74,
+        "p50_ms": 12.06,
+        "p95_ms": 18.7
       },
       {
         "endpoint": "POST /generate",
-        "mean_ms": 6.21,
-        "p50_ms": 1.17,
-        "p95_ms": 16.21
+        "mean_ms": 2.78,
+        "p50_ms": 0.82,
+        "p95_ms": 15.64
       },
       {
         "endpoint": "POST /chat/completions",
-        "mean_ms": 7.81,
-        "p50_ms": 11.53,
-        "p95_ms": 15.87
+        "mean_ms": 6.8,
+        "p50_ms": 1.21,
+        "p95_ms": 20.0
       }
     ]
   },
@@ -230,7 +230,7 @@
     "migrations": [],
     "client_file_count": 2,
     "client_bytes": 751003,
-    "server_bytes": 3342,
-    "vscode_ext_js_bytes": 19303
+    "server_bytes": 4368,
+    "vscode_ext_js_bytes": 19717
   }
 }

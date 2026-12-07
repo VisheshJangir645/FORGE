@@ -259,7 +259,7 @@ def build_pdf(snapshot: dict):
                 "VS Code Extension & Fence Stripper",
                 [
                     "• Modes: auto (bridge->ollama), bridge, ollama, openai",
-                    "• Port Discovery: ~/.code-assistant/server.json",
+                    "• Port Discovery: ~/.forge/server.json",
                     "• Outer Fence Stripping: 4/4 edge cases verified",
                     "• Workflows: Generate, Explain, Refactor, Fix Diagnostics",
                 ],
@@ -329,7 +329,7 @@ def build_pdf(snapshot: dict):
             "• Workspace Limits: MAX_FILES=150, MAX_FILE_BYTES=120 KB",
             "• Context Budgets: FORGE=16,000 chars, VS Code=12,000 chars",
             "• Stream Throttling: requestAnimationFrame (UI), 120ms (diff)",
-            "• Discovery File: ~/.code-assistant/server.json (default 4571)",
+            "• Discovery File: ~/.forge/server.json (default 4571)",
         ]
         py_l = cy - 13.5
         for line in p_left:
